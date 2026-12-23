@@ -5,7 +5,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRiderApp } from '../server';
+import { setGcashOcrExtractorForTests } from './gcashVerifier';
 import { METRO_LOCATIONS, RiderStore } from './store';
+
+function makeValidPngDataUrl(width = 720, height = 1280, seedByte = 0x42): string {
+  // Valid PNG header (8 bytes) + IHDR chunk (25 bytes) + padded dummy payload (>= 2500 bytes)
+  const buf = Buffer.alloc(3000, seedByte);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write('IHDR', 12, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  return `data:image/png;base64,${buf.toString('base64')}`;
+}
 
 async function startTestServer() {
   // Never hit live SMTP/Brevo/Resend from automated unit tests
@@ -117,13 +129,13 @@ test('App Version & Admin Force Update API updates release config cleanly', asyn
   try {
     const ver = await api(srv.baseUrl, '/api/app-version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.data.latestVersion, '1.0.2');
-    assert.equal(ver.data.buildNumber, 3);
+    assert.equal(ver.data.latestVersion, '1.0.3');
+    assert.equal(ver.data.buildNumber, 4);
     assert.equal(ver.data.forceUpdate, true);
 
     const bootstrap = await api(srv.baseUrl, '/api/config/bootstrap');
     assert.equal(bootstrap.status, 200);
-    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.2');
+    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.3');
 
     // Bootstrap admin and publish v1.1.0 build 2
     const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
@@ -365,6 +377,184 @@ test('Deferred OTP registration: 11-digit phone enforced, account NOT created un
     assert.equal(dup.status, 409);
     assert.equal(dup.data.accountCreated, false);
   } finally {
+    srv.cleanup();
+  }
+});
+
+test('Automated Real-Money GCash Top-Up Verifier: auto-credits legit receipts without Admin wait, rejects fakes/mismatches, blocks duplicate Ref # & screenshots', async () => {
+  const srv = await startTestServer();
+  try {
+    // Configure official Tagoloan Rides receiving GCash number
+    srv.store.getState().systemSettings.gcashMerchant = {
+      accountName: 'Tagoloan Rides Official',
+      mobileNumber: '09171234567',
+      qrImageUrl: '',
+      instructions: 'Send real GCash transfer.',
+    };
+    srv.store.save();
+
+    const pasLogin = await api(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: 'muhammad@rider.app', password: 'Passenger123!' }),
+    });
+    assert.equal(pasLogin.status, 200);
+    const pasToken = pasLogin.data.token;
+    const startBal = pasLogin.data.passengerProfile.walletBalance;
+
+    // 1. Missing receipt proof rejected (400)
+    const missingProof = await api(srv.baseUrl, '/api/wallet/topup', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({ amount: 150, gcashReferenceNumber: '9012345678901' }),
+    });
+    assert.equal(missingProof.status, 400);
+
+    // 2. Fake / random photo (no GCash receipt text) is AUTOMATICALLY REJECTED (422) — ₱0 credited!
+    setGcashOcrExtractorForTests(async () => 'Random photo of a cat at Tagoloan plaza');
+    const fakePhoto = await api(srv.baseUrl, '/api/wallet/topup', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({
+        amount: 150,
+        gcashReferenceNumber: '9012345678901',
+        proofImageUrl: makeValidPngDataUrl(720, 1280, 0x11),
+      }),
+    });
+    assert.equal(fakePhoto.status, 422);
+    assert.equal(fakePhoto.data.credited, false);
+    assert.equal(fakePhoto.data.walletBalance, startBal);
+
+    // 3. Mismatched amount or Ref # on receipt is AUTOMATICALLY REJECTED (422) — ₱0 credited!
+    setGcashOcrExtractorForTests(
+      async () =>
+        'GCash Express Send\nSuccessfully Sent\nTo: +63 917 *** 4567\nAmount: ₱50.00\nRef No. 9012345678901',
+    );
+    const wrongAmount = await api(srv.baseUrl, '/api/wallet/topup', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({
+        amount: 150,
+        gcashReferenceNumber: '9012345678901',
+        proofImageUrl: makeValidPngDataUrl(720, 1280, 0x22),
+      }),
+    });
+    assert.equal(wrongAmount.status, 422);
+    assert.equal(wrongAmount.data.credited, false);
+    assert.equal(wrongAmount.data.walletBalance, startBal);
+
+    // 4. Legitimate GCash receipt (matches GCash markers, Ref #, exact ₱150.00, and official recipient) -> AUTO-VERIFIED & CREDITED IMMEDIATELY (ZERO Admin wait)!
+    setGcashOcrExtractorForTests(
+      async () =>
+        'GCash Express Send\nSuccessfully Sent\nTagoloan Rides\n+63 917 ••• 4567\nTotal Amount Sent PHP 150.00\nRef No. 9012 345 678901',
+    );
+    const legitProofImg = makeValidPngDataUrl(720, 1280, 0x33);
+    const autoVerified = await api(srv.baseUrl, '/api/wallet/topup', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({
+        amount: 150,
+        gcashReferenceNumber: '9012345678901',
+        gcashSenderName: 'Muhammad Ali',
+        gcashSenderNumber: '09171000001',
+        proofImageUrl: legitProofImg,
+      }),
+    });
+    assert.equal(autoVerified.status, 201);
+    assert.equal(autoVerified.data.credited, true);
+    assert.equal(autoVerified.data.payment.status, 'paid');
+    assert.equal(autoVerified.data.payment.verifiedBy, 'Automated GCash Verifier');
+    assert.equal(autoVerified.data.walletBalance, startBal + 150);
+
+    // 5. Duplicate GCash Reference Number is STRICTLY BLOCKED (409)!
+    const dupRef = await api(srv.baseUrl, '/api/wallet/topup', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({
+        amount: 150,
+        gcashReferenceNumber: '9012345678901',
+        proofImageUrl: makeValidPngDataUrl(720, 1280, 0x44),
+      }),
+    });
+    assert.equal(dupRef.status, 409);
+
+    // 6. Reusing the EXACT SAME receipt screenshot with a different Ref # is STRICTLY BLOCKED via SHA-256 (409)!
+    const dupImg = await api(srv.baseUrl, '/api/wallet/topup', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({
+        amount: 150,
+        gcashReferenceNumber: '9099999999999',
+        proofImageUrl: legitProofImg,
+      }),
+    });
+    assert.equal(dupImg.status, 409);
+  } finally {
+    setGcashOcrExtractorForTests(null);
+    srv.cleanup();
+  }
+});
+
+test('Strict Single-Admin Enforcement & Clean Logout Persistence: only 1 admin ever allowed; logout saves account & data', async () => {
+  const srv = await startTestServer();
+  const prevPasscode = process.env.ADMIN_BOOTSTRAP_PASSCODE;
+  try {
+    process.env.ADMIN_BOOTSTRAP_PASSCODE = 'SECRET-SETUP-KEY';
+
+    // 1. First admin creation succeeds
+    const admin1 = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Primary Admin',
+        email: 'primary.admin@tagoloan.ph',
+        phone: '09171112222',
+        password: 'AdminPassword123!',
+        passcode: 'SECRET-SETUP-KEY',
+      }),
+    });
+    assert.equal(admin1.status, 201);
+    assert.equal(srv.store.hasAdmin(), true);
+
+    // 2. Attempting to create a 2nd admin is STRICTLY REJECTED (403), even with valid passcode!
+    const admin2 = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Second Admin',
+        email: 'second.admin@tagoloan.ph',
+        phone: '09173334444',
+        password: 'AdminPassword123!',
+        passcode: 'SECRET-SETUP-KEY',
+      }),
+    });
+    assert.equal(admin2.status, 403);
+    assert.equal(
+      srv.store.getState().users.filter((u) => u.role === 'admin').length,
+      1,
+    );
+
+    // 3. Logging out saves checkpoint & preserves the single admin account + all platform data!
+    const logoutRes = await api(srv.baseUrl, '/api/auth/logout', {
+      method: 'POST',
+      token: admin1.data.token,
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.equal(logoutRes.data.preserved, true);
+
+    const statusAfterLogout = await api(srv.baseUrl, '/api/auth/status');
+    assert.equal(statusAfterLogout.data.hasAdmin, true);
+
+    // 4. Signing back in with the saved single admin account still works!
+    const relogin = await api(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: 'primary.admin@tagoloan.ph',
+        password: 'AdminPassword123!',
+      }),
+    });
+    assert.equal(relogin.status, 200);
+    assert.equal(relogin.data.user.email, 'primary.admin@tagoloan.ph');
+  } finally {
+    if (prevPasscode === undefined) delete process.env.ADMIN_BOOTSTRAP_PASSCODE;
+    else process.env.ADMIN_BOOTSTRAP_PASSCODE = prevPasscode;
     srv.cleanup();
   }
 });

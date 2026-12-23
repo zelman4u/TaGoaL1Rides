@@ -18,6 +18,7 @@ import '../../../core/widgets/app_walkthrough_guide.dart';
 import '../../../core/widgets/cartoon_fleet_stage.dart';
 import '../../../core/widgets/customer_service_feedback_sheet.dart';
 import '../../../core/widgets/gamification_widgets.dart';
+import '../../../core/widgets/gcash_topup_sheet.dart';
 import '../../../core/widgets/help_learning_center.dart';
 import '../../../core/widgets/interactive_guided_tour.dart';
 import '../../../core/widgets/interactive_tagoloan_map.dart';
@@ -612,6 +613,33 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
           ev.payload as Map<String, dynamic>,
         );
       });
+    } else if (ev.type == 'wallet:updated') {
+      final p = ev.payload is Map<String, dynamic>
+          ? ev.payload as Map<String, dynamic>
+          : const <String, dynamic>{};
+      final decision = p['decision']?.toString() ?? '';
+      final creditedAmt = (p['creditedAmount'] as num?)?.toDouble();
+      final nextBal = (p['walletBalance'] as num?)?.toDouble();
+      if (nextBal != null && widget.session.passengerProfile != null) {
+        widget.onSessionUpdate(
+          widget.session.copyWith(
+            passengerProfile: widget.session.passengerProfile!.copyWith(
+              walletBalance: nextBal,
+            ),
+          ),
+        );
+      }
+      if (decision == 'approved') {
+        _snack(
+          'GCash Top-Up Confirmed! ${creditedAmt != null ? formatPhp(creditedAmt) : 'Your top-up'} has been verified and added to your wallet.',
+        );
+      } else if (decision == 'rejected') {
+        final reason =
+            p['rejectionReason']?.toString() ??
+            'Real transfer could not be verified.';
+        _snack('GCash Top-Up Not Confirmed: $reason', isError: true);
+      }
+      _refreshAll();
     } else if (ev.type == 'booking:updated' ||
         ev.type == 'rider:availability' ||
         ev.type == 'gamification:updated' ||
@@ -883,31 +911,29 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
   }
 
   Future<void> _topupWallet(double amount) async {
-    setState(() => _loading = true);
-    try {
-      final res = await widget.api.topupWallet(amount);
-      if (!mounted) return;
-      await _openGatewayModal(res.payment);
+    final submitted = await showGcashTopupSheet(
+      context,
+      api: widget.api,
+      merchant: widget.config.settings.gcashMerchant,
+      defaultSenderName: widget.session.user.fullName,
+      defaultSenderNumber: widget.session.user.phone,
+      initialAmount: amount,
+    );
+    if (submitted == true && mounted) {
       await _refreshAll();
-    } catch (e) {
-      _snack(e.toString(), isError: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _openGatewayModal(PaymentRecord payment) async {
-    final refCtrl = TextEditingController(
-      text: 'GCASH-${DateTime.now().millisecondsSinceEpoch % 1000000}',
-    );
-    final authCtrl = TextEditingController(text: 'AUTH-992814');
+    final refCtrl = TextEditingController();
+    final authCtrl = TextEditingController();
     await showModernCrudModal<void>(
       context,
-      title: 'Gateway Payment Confirmation',
+      title: 'Online Payment Verification',
       subtitle: 'Receipt #${payment.receiptNumber}',
       icon: LucideIcons.creditCard,
       accentColor: BrandColors.primary,
-      primaryLabel: 'Confirm Payment',
+      primaryLabel: 'Submit Payment Reference',
       primaryIcon: LucideIcons.shieldCheck,
       cancelLabel: 'Close',
       bodyBuilder: (ctx, _) => Column(
@@ -951,7 +977,8 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
           TextField(
             controller: refCtrl,
             decoration: const InputDecoration(
-              labelText: 'Gateway Reference',
+              labelText: 'Real GCash / Bank Reference #',
+              hintText: 'Enter actual transaction reference',
               prefixIcon: Icon(LucideIcons.hash, size: 18),
             ),
           ),
@@ -959,7 +986,8 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
           TextField(
             controller: authCtrl,
             decoration: const InputDecoration(
-              labelText: 'Authorization Code',
+              labelText: 'Verification / Approval Code',
+              hintText: 'Enter payment confirmation code',
               prefixIcon: Icon(LucideIcons.keyRound, size: 18),
             ),
           ),
@@ -972,7 +1000,8 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
             gatewayReference: refCtrl.text.trim(),
             authorizationCode: authCtrl.text.trim(),
           );
-          _snack('Online gateway payment verified!');
+          await _refreshAll();
+          _snack('Online payment verified!');
         } catch (e) {
           _snack(e.toString(), isError: true);
         }
@@ -1491,7 +1520,10 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
       bottomNavigationBar: ModernFloatingNavBar(
         key: _tourBottomNavKey,
         selectedIndex: _tabIndex,
-        onSelected: (i) => setState(() => _tabIndex = i),
+        onSelected: (i) {
+          setState(() => _tabIndex = i);
+          if (i == 3) _refreshAll();
+        },
         items: const [
           FloatingNavItem(icon: LucideIcons.mapPin, label: 'Ride'),
           FloatingNavItem(icon: LucideIcons.route, label: 'Trips'),
@@ -2877,10 +2909,26 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
   }
 
   Widget _buildWalletTab(double balance) {
+    final gcashTopups = _payments
+        .where((p) => p.type == 'wallet_topup')
+        .toList();
+    final pendingTopups = gcashTopups
+        .where(
+          (p) =>
+              p.status == 'pending_verification' ||
+              p.status == 'pending_gateway',
+        )
+        .toList();
+    final pendingSum = pendingTopups.fold<double>(0, (s, p) => s + p.amount);
+    final merchant = widget.config.settings.gcashMerchant;
+    const gcashBlue = Color(0xFF007DFE);
+
     return ListView(
       padding: EdgeInsets.all(AppResponsive.pagePadding(context)),
       children: [
+        // 1. Centered, full-width Tagoloan E-Wallet Hero Card
         Container(
+          width: double.infinity,
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             gradient: BrandColors.heroGradient,
@@ -2894,17 +2942,17 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
             ],
           ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.account_balance_wallet_rounded,
                     color: BrandColors.sky,
                     size: 20,
                   ),
-                  SizedBox(width: 8),
-                  Expanded(
+                  const SizedBox(width: 8),
+                  const Expanded(
                     child: Text(
                       'Tagoloan E-Wallet',
                       maxLines: 1,
@@ -2915,45 +2963,317 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                       ),
                     ),
                   ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: BrandColors.emerald.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: BrandColors.emerald.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: const Text(
+                      'VERIFIED FUNDS',
+                      style: TextStyle(
+                        color: Color(0xFF6EE7B7),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
-              FittedBox(
-                fit: BoxFit.scaleDown,
+              const SizedBox(height: 12),
+              Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  formatPhp(balance),
-                  style: AppTheme.monoStyle(
-                    fontSize: 34,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    formatPhp(balance),
+                    style: AppTheme.monoStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
+              if (pendingSum > 0) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: BrandColors.amber.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: BrandColors.amber.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Text(
+                    'Pending GCash Verification: ${formatPhp(pendingSum)} (${pendingTopups.length} request${pendingTopups.length == 1 ? '' : 's'}) · Updates automatically when confirmed',
+                    style: const TextStyle(
+                      color: Color(0xFFFDE68A),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [100.0, 250.0, 500.0, 1000.0]
-                    .map(
-                      (amt) => FilledButton.tonal(
-                        onPressed: _loading ? null : () => _topupWallet(amt),
-                        child: Text('+ ₱${amt.toInt()}'),
+              Row(
+                children: [
+                  for (final amt in const [50.0, 100.0, 250.0, 500.0])
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: FilledButton.tonal(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            minimumSize: const Size(0, 40),
+                          ),
+                          onPressed: _loading ? null : () => _topupWallet(amt),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('+₱${amt.toInt()}'),
+                          ),
+                        ),
                       ),
-                    )
-                    .toList(),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(46),
+                  backgroundColor: gcashBlue,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _loading ? null : () => _topupWallet(100),
+                icon: const Icon(LucideIcons.qrCode, size: 18),
+                label: const Text(
+                  'Top Up via GCash (Real Transfer)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
           ),
         ).animate().fadeIn(duration: 320.ms).slideY(begin: 0.06, end: 0),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
+
+        // 2. Official GCash Receiving Details Card (full-width & aligned)
+        GlassCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: gcashBlue.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      LucideIcons.smartphone,
+                      color: gcashBlue,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Official GCash Top-Up Account',
+                          style: AppTheme.displayStyle(fontSize: 14.5),
+                        ),
+                        Text(
+                          '0% fee · Real-time verified wallet credit',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (merchant != null && merchant.isConfigured) ...[
+                if (merchant.qrImageUrl.trim().isNotEmpty) ...[
+                  Center(
+                    child: GestureDetector(
+                      onTap: () => showImageInspectionDialog(
+                        context,
+                        title: 'Official Tagoloan Rides GCash QR',
+                        subtitle:
+                            '${merchant.accountName} · ${merchant.mobileNumber}',
+                        imageUrl: merchant.qrImageUrl,
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: BrandImage(
+                          url: merchant.qrImageUrl,
+                          width: 160,
+                          height: 160,
+                          borderRadius: BorderRadius.circular(14),
+                          fallbackIcon: Icons.qr_code_2_rounded,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            merchant.accountName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          if (merchant.mobileNumber.isNotEmpty)
+                            Text(
+                              merchant.mobileNumber,
+                              style: AppTheme.monoStyle(
+                                fontSize: 13,
+                                color: gcashBlue,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (merchant.mobileNumber.isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: merchant.mobileNumber),
+                          );
+                          _snack(
+                            'Copied GCash number ${merchant.mobileNumber}',
+                          );
+                        },
+                        icon: const Icon(LucideIcons.copy, size: 15),
+                        label: const Text('Copy #'),
+                      ),
+                  ],
+                ),
+              ] else
+                Text(
+                  'Send real GCash funds to the official Tagoloan Rides GCash account, then upload your GCash receipt screenshot — the system scans and credits verified transfers automatically in real time.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+            ],
+          ),
+        ),
+
+        // 3. GCash Top-Up Verification Requests Status List
+        if (gcashTopups.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          const ModernSectionHeader(
+            title: 'GCash Top-Up Verifications',
+            subtitle:
+                'Automatically scanned in real time — balance updates instantly when verified',
+          ),
+          const SizedBox(height: 8),
+          for (final p in gcashTopups.take(10))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: GlassCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        if (p.proofImageUrl != null &&
+                            p.proofImageUrl!.isNotEmpty) ...[
+                          GestureDetector(
+                            onTap: () => showImageInspectionDialog(
+                              context,
+                              title: 'GCash Receipt (${p.receiptNumber})',
+                              subtitle:
+                                  'Ref #${p.gcashReferenceNumber ?? 'N/A'} · ${formatPhp(p.amount)}',
+                              imageUrl: p.proofImageUrl!,
+                            ),
+                            child: BrandImage(
+                              url: p.proofImageUrl!,
+                              width: 44,
+                              height: 44,
+                              borderRadius: BorderRadius.circular(10),
+                              fallbackIcon: Icons.receipt_long_rounded,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${formatPhp(p.amount)} · Ref #${p.gcashReferenceNumber ?? p.receiptNumber}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.2,
+                                ),
+                              ),
+                              Text(
+                                p.status == 'paid'
+                                    ? 'Verified & credited to your wallet'
+                                    : (p.status == 'rejected'
+                                          ? (p.rejectionReason ??
+                                                'Not confirmed')
+                                          : 'Awaiting real-time GCash verification'),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        StatusBadge(label: p.status),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+
+        const SizedBox(height: 18),
         const ModernSectionHeader(
-          title: 'Ledger & Receipts',
-          subtitle: 'Recent top-ups, fares, and refunds',
+          title: 'Verified Ledger & Receipts',
+          subtitle: 'Confirmed GCash top-ups, fares, and refunds',
         ),
         const SizedBox(height: 10),
-        if (_transactions.isEmpty && _payments.isEmpty)
-          const GlassCard(child: Text('No transactions recorded yet.'))
+        if (_transactions.isEmpty)
+          const SizedBox(
+            width: double.infinity,
+            child: GlassCard(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'No verified transactions recorded yet. Only real confirmed payments and verified GCash top-ups appear here.',
+              ),
+            ),
+          )
         else
           for (int i = 0; i < _transactions.length; i++)
             Padding(
@@ -2961,7 +3281,9 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
               child: MobileLedgerRow(
                 isCredit: _transactions[i].direction == 'credit',
                 title: _transactions[i].description,
-                subtitle: _transactions[i].category.replaceAll('_', ' ').toUpperCase(),
+                subtitle: _transactions[i].category
+                    .replaceAll('_', ' ')
+                    .toUpperCase(),
                 timestamp: _transactions[i].createdAt.length >= 16
                     ? _transactions[i].createdAt
                           .substring(0, 16)

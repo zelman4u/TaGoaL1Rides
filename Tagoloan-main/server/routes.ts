@@ -27,8 +27,10 @@ import { WeatherService } from './weather';
 import {
   RIDER_COMPLIANCE_WINDOW_MS,
   REQUIRED_RIDER_DOC_TYPES,
+  resolveUploadsDir,
   type RiderStore,
 } from './store';
+import { verifyGcashReceiptProof } from './gcashVerifier';
 import {
   calculateCancellationFee,
   calculateFareBreakdown,
@@ -416,9 +418,11 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     const { fullName, email, phone, password, passcode } = req.body ?? {};
     const envPasscode = process.env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
 
-    if (store.hasAdmin() && !envPasscode) {
+    // STRICT SINGLE-ADMIN RULE: Only 1 Administrator account may ever exist on the platform.
+    if (store.hasAdmin()) {
       res.status(403).json({
-        error: 'Administrator account has already been initialized. Please sign in.',
+        error:
+          'An Administrator account already exists. Only 1 administrator account is permitted — please sign in with your existing admin account.',
       });
       return;
     }
@@ -444,16 +448,14 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
 
     const existing = store.findUserByEmailOrPhone(email);
     if (existing) {
-      if (existing.role === 'admin' && envPasscode && passcode === envPasscode) {
-        existing.passwordHash = hashPassword(password);
-        existing.updatedAt = new Date().toISOString();
-        store.save();
-        res.json(buildAuthSessionPayload(existing.id));
-        return;
-      }
       res.status(409).json({ error: 'An account with this email already exists.' });
       return;
     }
+
+    const normalizedPhone =
+      typeof phone === 'string' && phone.trim()
+        ? normalizeElevenDigitPhone(phone) ?? '09170000000'
+        : '09170000000';
 
     const now = new Date().toISOString();
     const adminId = store.createId('usr_admin');
@@ -462,7 +464,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       role: 'admin',
       fullName: fullName.trim(),
       email: email.trim().toLowerCase(),
-      phone: typeof phone === 'string' && phone.trim() ? phone.trim() : '+639170000000',
+      phone: normalizedPhone,
       passwordHash: hashPassword(password),
       avatarUrl: '/src/assets/images/avatar_driver_carlos_1796355008569.jpg',
       status: 'active',
@@ -478,11 +480,28 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       action: 'ADMIN_BOOTSTRAP',
       targetType: 'user',
       targetId: adminId,
-      details: 'Primary administrator account initialized.',
+      details: 'Primary single administrator account initialized and saved.',
     });
     store.save();
 
     res.status(201).json(buildAuthSessionPayload(adminId));
+  });
+
+  router.post('/auth/logout', requireAuth, (req: AuthedRequest, res) => {
+    const user = store.findUserById(req.auth!.userId);
+    if (user) {
+      store.addAuditLog({
+        actorId: user.id,
+        actorName: user.fullName,
+        actorRole: user.role,
+        action: user.role === 'admin' ? 'ADMIN_LOGOUT' : 'USER_LOGOUT',
+        targetType: 'user',
+        targetId: user.id,
+        details: `${user.role === 'admin' ? 'Administrator' : 'User'} signed out cleanly; account & platform data preserved on disk.`,
+      });
+    }
+    store.save();
+    res.json({ ok: true, preserved: true });
   });
 
   router.post('/auth/login', authLimiter, async (req, res) => {
@@ -1156,7 +1175,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       return;
     }
     const safePurpose = String(purpose).replace(/[^a-z0-9_-]/gi, '').slice(0, 20) || 'img';
-    const uploadsDir = path.resolve(process.cwd(), 'uploads');
+    const uploadsDir = resolveUploadsDir();
     if (!fs.existsSync(uploadsDir)) {
       fs.mkdirSync(uploadsDir, { recursive: true });
     }
@@ -1846,28 +1865,335 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     '/wallet/topup',
     requireAuth,
     requireRole(['passenger']),
-    (req: AuthedRequest, res) => {
+    async (req: AuthedRequest, res) => {
+      const state = store.getState();
+      const passenger = state.passengers.find((p) => p.userId === req.auth!.userId);
+      const user = store.findUserById(req.auth!.userId);
       const amount = roundCurrency(Number(req.body?.amount));
-      if (!Number.isFinite(amount) || amount < 5 || amount > 1000) {
-        res.status(400).json({ error: 'Top-up amount must be between ₱5.00 and ₱1,000.00.' });
+      if (!Number.isFinite(amount) || amount < 20 || amount > 10000) {
+        res.status(400).json({
+          error: 'GCash top-up amount must be between ₱20.00 and ₱10,000.00.',
+        });
         return;
       }
+
+      const rawRef =
+        typeof req.body?.gcashReferenceNumber === 'string'
+          ? req.body.gcashReferenceNumber.replace(/\s+/g, '').trim()
+          : '';
+      if (!/^\d{9,16}$/.test(rawRef)) {
+        res.status(400).json({
+          error:
+            'Please enter the valid numeric GCash Reference Number (9–16 digits from your real GCash receipt).',
+        });
+        return;
+      }
+
+      const proofImageUrl =
+        typeof req.body?.proofImageUrl === 'string' ? req.body.proofImageUrl.trim() : '';
+      if (!proofImageUrl) {
+        res.status(400).json({
+          error:
+            'A clear GCash receipt screenshot is required so the system can scan and verify your payment.',
+        });
+        return;
+      }
+
+      const senderName =
+        typeof req.body?.gcashSenderName === 'string' && req.body.gcashSenderName.trim()
+          ? req.body.gcashSenderName.trim().slice(0, 80)
+          : (user?.fullName ?? 'Passenger');
+      const rawSenderNum =
+        typeof req.body?.gcashSenderNumber === 'string'
+          ? req.body.gcashSenderNumber.trim()
+          : '';
+      const senderNumber = rawSenderNum
+        ? normalizeElevenDigitPhone(rawSenderNum)
+        : (user?.phone ?? '');
+      if (rawSenderNum && !senderNumber) {
+        res.status(400).json({
+          error: 'Sender GCash mobile number must be exactly 11 digits (e.g. 09171234567).',
+        });
+        return;
+      }
+
+      // Automated real-time GCash receipt scanner (no Admin manual wait required!)
+      const verification = await verifyGcashReceiptProof({
+        proofImageUrl,
+        claimedAmount: amount,
+        claimedReferenceNumber: rawRef,
+        officialMerchant: state.systemSettings.gcashMerchant,
+        existingPayments: state.payments,
+      });
+
       const now = new Date().toISOString();
+
+      if (!verification.verified) {
+        // Record failed automated audit entry without crediting a single centavo
+        if (verification.httpStatus === 422) {
+          const rejectedPayment: PaymentRecord = {
+            id: store.createId('pay'),
+            bookingId: null,
+            userId: req.auth!.userId,
+            type: 'wallet_topup',
+            method: 'gateway',
+            amount,
+            status: 'rejected',
+            gatewaySessionId: `gcash_auto_${crypto.randomBytes(6).toString('hex')}`,
+            gatewayReference: `GCASH-${rawRef}`,
+            gcashReferenceNumber: rawRef,
+            gcashSenderName: senderName,
+            gcashSenderNumber: senderNumber || undefined,
+            proofImageUrl,
+            proofImageHash: verification.proofImageHash,
+            verificationMethod: verification.method,
+            verificationSummary: verification.summary,
+            verifiedBy: 'Automated GCash Verifier',
+            rejectionReason: verification.reasons.join(' '),
+            receiptNumber: `RCP-GCASH-${crypto.randomInt(10000, 99999)}`,
+            createdAt: now,
+            confirmedAt: now,
+          };
+          state.payments.unshift(rejectedPayment);
+          store.addAuditLog({
+            actorId: req.auth!.userId,
+            actorName: user?.fullName ?? req.auth!.userId,
+            actorRole: 'passenger',
+            action: 'GCASH_TOPUP_AUTO_REJECTED',
+            targetType: 'payment',
+            targetId: rejectedPayment.id,
+            details: `Auto-rejected ₱${amount.toFixed(2)} (Ref #${rawRef}): ${verification.reasons.join(' ')}`,
+          });
+          store.save();
+          hub.sendToRole('admin', 'wallet:updated', {
+            userId: req.auth!.userId,
+            decision: 'rejected',
+            payment: rejectedPayment,
+          });
+        }
+
+        res.status(verification.httpStatus).json({
+          error: verification.reasons.join(' '),
+          reasons: verification.reasons,
+          credited: false,
+          pendingVerification: false,
+          walletBalance: passenger?.walletBalance ?? 0,
+        });
+        return;
+      }
+
+      // ALL automated legitimacy checks passed -> credit immediately in real time!
+      const verifiedAmount = roundCurrency(verification.extractedAmount ?? amount);
       const payment: PaymentRecord = {
         id: store.createId('pay'),
         bookingId: null,
         userId: req.auth!.userId,
         type: 'wallet_topup',
         method: 'gateway',
-        amount,
-        status: 'pending_gateway',
-        gatewaySessionId: `gw_topup_${crypto.randomBytes(6).toString('hex')}`,
-        receiptNumber: `RCP-TOP-${crypto.randomInt(10000, 99999)}`,
+        amount: verifiedAmount,
+        status: 'paid',
+        gatewaySessionId: `gcash_auto_${crypto.randomBytes(6).toString('hex')}`,
+        gatewayReference: `GCASH-${rawRef}`,
+        gcashReferenceNumber: rawRef,
+        gcashSenderName: senderName,
+        gcashSenderNumber: senderNumber || undefined,
+        proofImageUrl,
+        proofImageHash: verification.proofImageHash,
+        verificationMethod: verification.method,
+        verificationSummary: verification.summary,
+        verifiedAmount,
+        verifiedBy: 'Automated GCash Verifier',
+        receiptNumber: `RCP-GCASH-${crypto.randomInt(10000, 99999)}`,
         createdAt: now,
+        confirmedAt: now,
       };
-      store.getState().payments.unshift(payment);
+      state.payments.unshift(payment);
+
+      if (passenger) {
+        passenger.walletBalance = roundCurrency(
+          passenger.walletBalance + verifiedAmount,
+        );
+      }
+
+      state.transactions.unshift({
+        id: store.createId('tx'),
+        paymentId: payment.id,
+        bookingId: null,
+        userId: req.auth!.userId,
+        riderId: null,
+        direction: 'credit',
+        category: 'topup',
+        amount: verifiedAmount,
+        description: `Auto-Verified GCash Top-Up (Ref #${rawRef})`,
+        createdAt: now,
+      });
+
+      store.addNotification({
+        userId: req.auth!.userId,
+        title: 'GCash Top-Up Verified & Credited!',
+        message: `System verified ₱${verifiedAmount.toFixed(2)} (GCash Ref #${rawRef}). Your new wallet balance is ₱${(passenger?.walletBalance ?? 0).toFixed(2)}.`,
+        kind: 'payment',
+      });
+      store.addAuditLog({
+        actorId: req.auth!.userId,
+        actorName: user?.fullName ?? req.auth!.userId,
+        actorRole: 'passenger',
+        action: 'GCASH_TOPUP_AUTO_VERIFIED',
+        targetType: 'payment',
+        targetId: payment.id,
+        details: `${verification.summary} Credited ₱${verifiedAmount.toFixed(2)} to ${user?.fullName ?? req.auth!.userId}.`,
+      });
       store.save();
-      res.status(202).json({ requiresGatewayConfirmation: true, payment });
+
+      const livePayload = {
+        userId: req.auth!.userId,
+        decision: 'approved',
+        creditedAmount: verifiedAmount,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+      };
+      hub.sendToUser(req.auth!.userId, 'wallet:updated', livePayload);
+      hub.sendToRole('admin', 'wallet:updated', livePayload);
+
+      res.status(201).json({
+        requiresGatewayConfirmation: false,
+        pendingVerification: false,
+        credited: true,
+        payment,
+        walletBalance: passenger?.walletBalance ?? 0,
+        verificationMethod: verification.method,
+        message: `GCash receipt verified automatically! ₱${verifiedAmount.toFixed(2)} has been credited to your E-Wallet.`,
+      });
+    },
+  );
+
+  router.post(
+    '/admin/wallet/topups/:id/review',
+    requireAuth,
+    requireRole(['admin']),
+    (req: AuthedRequest, res) => {
+      const state = store.getState();
+      const payment = state.payments.find(
+        (p) => p.id === req.params.id && p.type === 'wallet_topup',
+      );
+      if (!payment) {
+        res.status(404).json({ error: 'GCash top-up request not found.' });
+        return;
+      }
+      if (payment.status === 'paid') {
+        res.status(400).json({ error: 'This GCash top-up has already been verified and credited.' });
+        return;
+      }
+      if (payment.status === 'rejected') {
+        res.status(400).json({ error: 'This GCash top-up was already rejected.' });
+        return;
+      }
+
+      const decision = req.body?.decision === 'approved' ? 'approved' : req.body?.decision === 'rejected' ? 'rejected' : '';
+      if (!decision) {
+        res.status(400).json({ error: 'Decision must be "approved" or "rejected".' });
+        return;
+      }
+
+      const admin = store.findUserById(req.auth!.userId)!;
+      const passenger = state.passengers.find((p) => p.userId === payment.userId);
+      const passengerUser = store.findUserById(payment.userId);
+      const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : '';
+      const now = new Date().toISOString();
+
+      if (decision === 'approved') {
+        const verifiedAmtRaw = Number(req.body?.verifiedAmount);
+        const creditedAmount =
+          Number.isFinite(verifiedAmtRaw) && verifiedAmtRaw >= 1 && verifiedAmtRaw <= 10000
+            ? roundCurrency(verifiedAmtRaw)
+            : payment.amount;
+
+        payment.status = 'paid';
+        payment.amount = creditedAmount;
+        payment.verifiedAmount = creditedAmount;
+        payment.verifiedBy = admin.fullName;
+        payment.confirmedAt = now;
+        payment.rejectionReason = undefined;
+
+        if (passenger) {
+          passenger.walletBalance = roundCurrency(passenger.walletBalance + creditedAmount);
+        }
+        state.transactions.unshift({
+          id: store.createId('tx'),
+          paymentId: payment.id,
+          bookingId: null,
+          userId: payment.userId,
+          riderId: null,
+          direction: 'credit',
+          category: 'topup',
+          amount: creditedAmount,
+          description: `Verified GCash Top-Up (Ref #${payment.gcashReferenceNumber ?? payment.gatewayReference ?? payment.receiptNumber})`,
+          createdAt: now,
+        });
+
+        store.addNotification({
+          userId: payment.userId,
+          title: 'GCash Top-Up Verified & Credited!',
+          message: `Confirmed ₱${creditedAmount.toFixed(2)} (GCash Ref #${payment.gcashReferenceNumber ?? payment.receiptNumber}). Your new wallet balance is ₱${(passenger?.walletBalance ?? 0).toFixed(2)}.`,
+          kind: 'payment',
+        });
+        store.addAuditLog({
+          actorId: admin.id,
+          actorName: admin.fullName,
+          actorRole: 'admin',
+          action: 'GCASH_TOPUP_VERIFIED',
+          targetType: 'payment',
+          targetId: payment.id,
+          details: `Verified real GCash receipt (Ref #${payment.gcashReferenceNumber ?? 'N/A'}) and credited ₱${creditedAmount.toFixed(2)} to ${passengerUser?.fullName ?? payment.userId}.`,
+        });
+        store.save();
+
+        const livePayload = {
+          userId: payment.userId,
+          decision: 'approved',
+          creditedAmount,
+          walletBalance: passenger?.walletBalance ?? 0,
+          payment,
+        };
+        hub.sendToUser(payment.userId, 'wallet:updated', livePayload);
+        hub.sendToRole('admin', 'wallet:updated', livePayload);
+        res.json(livePayload);
+        return;
+      }
+
+      payment.status = 'rejected';
+      payment.verifiedBy = admin.fullName;
+      payment.rejectionReason =
+        notes || 'Real GCash transfer could not be confirmed in the receiving account.';
+      payment.confirmedAt = now;
+
+      store.addNotification({
+        userId: payment.userId,
+        title: 'GCash Top-Up Not Confirmed',
+        message: `Your ₱${payment.amount.toFixed(2)} GCash top-up (Ref #${payment.gcashReferenceNumber ?? payment.receiptNumber}) was rejected: ${payment.rejectionReason}`,
+        kind: 'payment',
+      });
+      store.addAuditLog({
+        actorId: admin.id,
+        actorName: admin.fullName,
+        actorRole: 'admin',
+        action: 'GCASH_TOPUP_REJECTED',
+        targetType: 'payment',
+        targetId: payment.id,
+        details: `Rejected GCash top-up ₱${payment.amount.toFixed(2)} (Ref #${payment.gcashReferenceNumber ?? 'N/A'}) for ${passengerUser?.fullName ?? payment.userId}: ${payment.rejectionReason}`,
+      });
+      store.save();
+
+      const rejectPayload = {
+        userId: payment.userId,
+        decision: 'rejected',
+        rejectionReason: payment.rejectionReason,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+      };
+      hub.sendToUser(payment.userId, 'wallet:updated', rejectPayload);
+      hub.sendToRole('admin', 'wallet:updated', rejectPayload);
+      res.json(rejectPayload);
     },
   );
 
@@ -1876,6 +2202,13 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     const payment = state.payments.find((p) => p.id === req.params.id);
     if (!payment || (payment.userId !== req.auth!.userId && req.auth!.role !== 'admin')) {
       res.status(404).json({ error: 'Payment session not found.' });
+      return;
+    }
+    if (payment.type === 'wallet_topup' && req.auth!.role !== 'admin') {
+      res.status(403).json({
+        error:
+          'Self-confirming wallet top-ups is disabled. Only verified real GCash transfers confirmed by an administrator can credit your wallet.',
+      });
       return;
     }
     if (payment.status === 'paid') {
@@ -3681,6 +4014,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       details: 'Updated platform configuration and support contacts',
     });
     store.save();
+    hub.broadcastAll('config:updated', { settings: state.systemSettings });
     res.json({ settings: state.systemSettings });
   });
 

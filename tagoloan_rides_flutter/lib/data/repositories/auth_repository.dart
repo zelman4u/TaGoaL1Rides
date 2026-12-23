@@ -49,10 +49,14 @@ class AuthRepository {
     _api.setToken(session.token);
     await ServerConfig.saveToken(session.token);
     await ServerConfig.saveUserRole(session.user.role);
+    if (session.user.role == 'admin' && session.user.email.isNotEmpty) {
+      await ServerConfig.saveLastAdminEmail(session.user.email);
+    }
     _realtime.connect(baseUrl: _api.baseUrl, token: session.token);
   }
 
   Future<void> clearSession() async {
+    await _api.logout();
     _realtime.disconnect();
     _api.setToken(null);
     await ServerConfig.saveToken(null);

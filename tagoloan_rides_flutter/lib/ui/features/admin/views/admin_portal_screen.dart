@@ -98,6 +98,11 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
   final _supportPhoneCtrl = TextEditingController();
   final _hotlineCtrl = TextEditingController();
   final _areasCtrl = TextEditingController();
+  final _gcashAccountNameCtrl = TextEditingController();
+  final _gcashMobileCtrl = TextEditingController();
+  final _gcashInstructionsCtrl = TextEditingController();
+  String _gcashQrUrl = '';
+  bool _uploadingGcashQr = false;
   bool _notifEnabled = true;
   bool _autoAssignEnabled = true;
 
@@ -154,7 +159,11 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
           ev.type.startsWith('rider:') ||
           ev.type.startsWith('support:') ||
           ev.type.startsWith('feedback:') ||
+          ev.type.startsWith('wallet:') ||
           ev.type == 'gamification:updated') {
+        if (ev.type == 'wallet:topup_requested') {
+          _snack('New GCash top-up proof received for real-money verification!');
+        }
         _refreshAll();
       }
     });
@@ -182,6 +191,9 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
     _supportPhoneCtrl.dispose();
     _hotlineCtrl.dispose();
     _areasCtrl.dispose();
+    _gcashAccountNameCtrl.dispose();
+    _gcashMobileCtrl.dispose();
+    _gcashInstructionsCtrl.dispose();
     _releaseVersionCtrl.dispose();
     _releaseMinVersionCtrl.dispose();
     _releaseBuildCtrl.dispose();
@@ -316,6 +328,11 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
     _areasCtrl.text = s.operatingAreas.join(', ');
     _notifEnabled = s.notificationsEnabled;
     _autoAssignEnabled = s.autoAssignEnabled;
+    final gm = s.gcashMerchant;
+    _gcashAccountNameCtrl.text = gm?.accountName ?? 'Tagoloan Rides Official';
+    _gcashMobileCtrl.text = gm?.mobileNumber ?? '';
+    _gcashInstructionsCtrl.text = gm?.instructions ?? '';
+    _gcashQrUrl = gm?.qrImageUrl ?? '';
   }
 
   Future<void> _exportCsv() async {
@@ -2328,17 +2345,27 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
     final refundSum = _payments
         .where((p) => p.status == 'refunded')
         .fold<double>(0, (s, p) => s + p.amount);
+    final gcashTopups = _payments
+        .where((p) => p.type == 'wallet_topup')
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const AdminModuleHeader(
-          title: 'Finances & Settlements',
-          subtitle: 'Verified gateway settlements, cash collections, refunds, and platform ledger',
+          title: 'Finances & Automated GCash Settlements',
+          subtitle:
+              'Real-money GCash receipts are scanned and verified automatically by the system; audit every receipt, settlement, and ledger entry below',
         ),
         const SizedBox(height: 16),
         AdminSummaryStrip(
           items: [
+            (
+              label: 'Auto-Verified GCash',
+              value: '${gcashTopups.where((p) => p.status == 'paid').length}',
+              icon: Icons.verified_rounded,
+              color: BrandColors.emerald,
+            ),
             (
               label: 'Settled Payments',
               value: formatPhp(paidSum),
@@ -2352,12 +2379,6 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
               color: BrandColors.violet,
             ),
             (
-              label: 'Payment Records',
-              value: '${_payments.length}',
-              icon: Icons.receipt_rounded,
-              color: BrandColors.primary,
-            ),
-            (
               label: 'Ledger Entries',
               value: '${_transactions.length}',
               icon: Icons.account_balance_wallet_rounded,
@@ -2366,6 +2387,81 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
           ],
         ),
         const SizedBox(height: 16),
+        AdminDataTableCard(
+          title: 'Automated GCash Top-Up Verification Log',
+          subtitle:
+              'Every GCash receipt is scanned automatically for Ref #, Peso amount, recipient match, and duplicate replay — no manual approval needed',
+          icon: Icons.verified_user_rounded,
+          countLabel:
+              '${gcashTopups.where((p) => p.status == 'paid').length} verified / ${gcashTopups.length} total',
+          minRowHeight: 62,
+          maxRowHeight: 92,
+          onRowTap: (idx) {
+            if (idx < gcashTopups.length) {
+              _openGcashTopupReviewModal(gcashTopups[idx]);
+            }
+          },
+          emptyTitle: 'No GCash top-up requests yet',
+          emptySubtitle:
+              'When passengers submit a real GCash transfer receipt, it will appear here in real time.',
+          columns: const [
+            'Receipt #',
+            'Passenger & Sender',
+            'GCash Ref #',
+            'Claimed Amount',
+            'Status',
+            'Submitted',
+          ],
+          rows: [
+            for (final p in gcashTopups)
+              [
+                Text(
+                  p.receiptNumber,
+                  style: AppTheme.monoStyle(fontSize: 12),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      p.gcashSenderName ?? p.userId,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    Text(
+                      p.gcashSenderNumber ?? p.userId,
+                      style: AppTheme.monoStyle(
+                        fontSize: 11,
+                        color: Colors.grey,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  p.gcashReferenceNumber ?? p.gatewayReference ?? '—',
+                  style: AppTheme.monoStyle(
+                    fontSize: 12,
+                    color: BrandColors.primary,
+                  ),
+                ),
+                Text(
+                  formatPhp(p.amount),
+                  style: AppTheme.monoStyle(
+                    fontSize: 13,
+                    color: BrandColors.emerald,
+                  ),
+                ),
+                AdminPillBadge(label: p.status),
+                Text(
+                  formatAdminTimestamp(p.createdAt),
+                  style: AppTheme.monoStyle(fontSize: 11.5, color: Colors.grey),
+                ),
+              ],
+          ],
+        ),
+        const SizedBox(height: 18),
         AdminDataTableCard(
           title: 'Payments & Refund Queue',
           subtitle: 'Click any payment row to view receipt details or issue an instant refund',
@@ -2934,6 +3030,12 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
                   'emergencyHotline': _hotlineCtrl.text.trim(),
                   'notificationsEnabled': _notifEnabled,
                   'autoAssignEnabled': _autoAssignEnabled,
+                  'gcashMerchant': {
+                    'accountName': _gcashAccountNameCtrl.text.trim(),
+                    'mobileNumber': _gcashMobileCtrl.text.trim(),
+                    'qrImageUrl': _gcashQrUrl,
+                    'instructions': _gcashInstructionsCtrl.text.trim(),
+                  },
                 });
                 widget.onConfigChanged();
                 await _refreshAll();
@@ -3057,6 +3159,119 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
                 subtitle: const Text(
                   'Automatically route incoming bookings to the nearest verified online rider',
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        AdminSurfacePanel(
+          title: 'Official GCash Receiving Account (0% Fee Direct Top-Up)',
+          subtitle:
+              'Displayed inside the Passenger E-Wallet so passengers send real money directly to your GCash',
+          icon: Icons.qr_code_2_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _gcashAccountNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'GCash Account Name',
+                        prefixIcon: Icon(Icons.person_outline_rounded, size: 18),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _gcashMobileCtrl,
+                      keyboardType: TextInputType.number,
+                      maxLength: 11,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(11),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: '11-Digit GCash Number',
+                        counterText: '',
+                        prefixIcon: Icon(Icons.phone_android_rounded, size: 18),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _gcashInstructionsCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Top-Up Instructions for Passengers',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  if (_gcashQrUrl.isNotEmpty) ...[
+                    GestureDetector(
+                      onTap: () => showImageInspectionDialog(
+                        context,
+                        title: 'Official GCash QR Code',
+                        subtitle:
+                            '${_gcashAccountNameCtrl.text} · ${_gcashMobileCtrl.text}',
+                        imageUrl: _gcashQrUrl,
+                      ),
+                      child: BrandImage(
+                        url: _gcashQrUrl,
+                        width: 68,
+                        height: 68,
+                        borderRadius: BorderRadius.circular(12),
+                        fallbackIcon: Icons.qr_code_2_rounded,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _uploadingGcashQr
+                          ? null
+                          : () async {
+                              setState(() => _uploadingGcashQr = true);
+                              try {
+                                final url = await pickAndUploadClearPhoto(
+                                  api: widget.api,
+                                  purpose: 'gcash_qr',
+                                );
+                                if (url != null && url.isNotEmpty && mounted) {
+                                  setState(() => _gcashQrUrl = url);
+                                  _snack(
+                                    'GCash QR uploaded! Click "Save All Settings" to publish to all mobile phones.',
+                                  );
+                                }
+                              } catch (e) {
+                                _snack(e.toString(), isError: true);
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _uploadingGcashQr = false);
+                                }
+                              }
+                            },
+                      icon: _uploadingGcashQr
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.upload_rounded, size: 17),
+                      label: Text(
+                        _gcashQrUrl.isEmpty
+                            ? 'Upload Official GCash QR Code Image'
+                            : 'Replace GCash QR Code Image',
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -3209,6 +3424,220 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
   }
 
   // ==================== MODERN ANIMATED RECORD MODALS ====================
+
+  void _openGcashTopupReviewModal(PaymentRecord p) {
+    final isPending =
+        p.status == 'pending_verification' || p.status == 'pending_gateway';
+    Widget? receiptPreview;
+    if (p.proofImageUrl != null && p.proofImageUrl!.isNotEmpty) {
+      receiptPreview = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'SUBMITTED GCASH RECEIPT SCREENSHOT (TAP TO ZOOM)',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.6,
+              color: Colors.grey,
+            ),
+          ),
+          const SizedBox(height: 8),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => showImageInspectionDialog(
+              context,
+              title: 'GCash Receipt · Ref #${p.gcashReferenceNumber ?? p.receiptNumber}',
+              subtitle:
+                  'Claimed ${formatPhp(p.amount)} from ${p.gcashSenderName ?? p.userId}',
+              imageUrl: p.proofImageUrl!,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: BrandImage(
+                url: p.proofImageUrl!,
+                width: double.infinity,
+                height: 200,
+                borderRadius: BorderRadius.circular(14),
+                fallbackIcon: Icons.receipt_long_rounded,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    showAdminRecordModal(
+      context,
+      title: 'GCash Top-Up · ${formatPhp(p.amount)}',
+      subtitle: 'Ref #${p.gcashReferenceNumber ?? p.receiptNumber}',
+      statusBadge: p.status,
+      icon: Icons.account_balance_wallet_rounded,
+      accentColor: const Color(0xFF007DFE),
+      fields: [
+        AdminDetailField(
+          label: 'Receipt #',
+          value: p.receiptNumber,
+          monospace: true,
+        ),
+        AdminDetailField(
+          label: 'GCash Reference #',
+          value: p.gcashReferenceNumber ?? p.gatewayReference ?? '—',
+          monospace: true,
+          valueColor: BrandColors.primary,
+        ),
+        AdminDetailField(
+          label: 'Sender Name',
+          value: p.gcashSenderName ?? p.userId,
+        ),
+        AdminDetailField(
+          label: 'Sender GCash #',
+          value: p.gcashSenderNumber ?? '—',
+          monospace: true,
+        ),
+        AdminDetailField(
+          label: 'Claimed Amount',
+          value: formatPhp(p.amount),
+          monospace: true,
+          valueColor: BrandColors.emerald,
+        ),
+        AdminDetailField(
+          label: 'Submitted At',
+          value: formatAdminTimestamp(p.createdAt),
+          monospace: true,
+        ),
+        if (p.verifiedBy != null && p.verifiedBy!.isNotEmpty)
+          AdminDetailField(
+            label: 'Verified By',
+            value: p.verifiedBy!,
+          ),
+        if (p.verificationSummary != null && p.verificationSummary!.isNotEmpty)
+          AdminDetailField(
+            label: 'Automated Scan Summary',
+            value: p.verificationSummary!,
+            fullWidth: true,
+          ),
+        if (p.rejectionReason != null && p.rejectionReason!.isNotEmpty)
+          AdminDetailField(
+            label: 'Rejection Reason',
+            value: p.rejectionReason!,
+            valueColor: BrandColors.rose,
+            fullWidth: true,
+          ),
+      ],
+      customBody: receiptPreview,
+      actions: [
+        if (isPending)
+          AdminModalAction(
+            label: 'Confirm Real Money & Credit',
+            icon: Icons.verified_rounded,
+            tone: AdminModalActionTone.success,
+            onPressed: () async {
+              await _openApproveGcashDialog(p);
+            },
+          ),
+        if (isPending)
+          AdminModalAction(
+            label: 'Reject (Not Received)',
+            icon: Icons.cancel_rounded,
+            tone: AdminModalActionTone.danger,
+            onPressed: () async {
+              await _openRejectGcashDialog(p);
+            },
+          ),
+      ],
+    );
+  }
+
+  Future<void> _openApproveGcashDialog(PaymentRecord p) async {
+    final amtCtrl = TextEditingController(text: p.amount.toStringAsFixed(2));
+    try {
+      final ok = await showModernCrudModal<bool>(
+        context,
+        title: 'Confirm Real GCash Payment',
+        subtitle:
+            'Verify Ref #${p.gcashReferenceNumber ?? p.receiptNumber} in your GCash app before crediting',
+        icon: Icons.verified_rounded,
+        accentColor: BrandColors.emerald,
+        primaryLabel: 'Approve & Credit Wallet',
+        primaryIcon: Icons.check_circle_rounded,
+        primaryColor: BrandColors.emerald,
+        onPrimary: (_) async {
+          final verifiedAmt = double.tryParse(amtCtrl.text.trim()) ?? p.amount;
+          await widget.api.adminReviewGcashTopup(
+            p.id,
+            decision: 'approved',
+            verifiedAmount: verifiedAmt,
+          );
+          return true;
+        },
+        bodyBuilder: (_, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: amtCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Exact Verified Amount Received in GCash (₱)',
+                prefixIcon: Icon(LucideIcons.philippinePeso, size: 18),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Once approved, the passenger wallet updates automatically in real time.',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
+      );
+      if (ok == true) {
+        await _refreshAll();
+        _snack('GCash top-up verified and credited in real time!');
+      }
+    } finally {
+      amtCtrl.dispose();
+    }
+  }
+
+  Future<void> _openRejectGcashDialog(PaymentRecord p) async {
+    final reasonCtrl = TextEditingController(
+      text: 'GCash transfer not found in receiving account or unclear receipt.',
+    );
+    try {
+      final ok = await showModernCrudModal<bool>(
+        context,
+        title: 'Reject GCash Top-Up',
+        subtitle: 'Ref #${p.gcashReferenceNumber ?? p.receiptNumber}',
+        icon: Icons.cancel_rounded,
+        accentColor: BrandColors.rose,
+        primaryLabel: 'Reject Request',
+        primaryIcon: Icons.block_rounded,
+        primaryColor: BrandColors.rose,
+        onPrimary: (_) async {
+          await widget.api.adminReviewGcashTopup(
+            p.id,
+            decision: 'rejected',
+            notes: reasonCtrl.text.trim(),
+          );
+          return true;
+        },
+        bodyBuilder: (_, _) => TextField(
+          controller: reasonCtrl,
+          maxLines: 2,
+          decoration: const InputDecoration(
+            labelText: 'Reason shown to passenger',
+          ),
+        ),
+      );
+      if (ok == true) {
+        await _refreshAll();
+        _snack('GCash top-up rejected; wallet remains unchanged.');
+      }
+    } finally {
+      reasonCtrl.dispose();
+    }
+  }
 
   void _openFeedbackModal(UserFeedbackModel fb) {
     showAdminRecordModal(
@@ -4166,7 +4595,7 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
         if (p.status == 'paid')
           AdminModalAction(
             label: 'Issue Instant Refund',
-            icon: Icons.currency_exchange_rounded,
+            icon: Icons.replay_rounded,
             tone: AdminModalActionTone.danger,
             confirmTitle: 'Refund ${formatPhp(p.amount)}?',
             confirmMessage:

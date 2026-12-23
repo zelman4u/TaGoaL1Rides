@@ -866,8 +866,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
       expect(find.text('Two-Factor Verification'), findsOneWidget);
-      expect(find.text('SENT TO EMAIL INBOX (SMTP)'), findsOneWidget);
-      expect(find.text('Verify & Continue'), findsOneWidget);
+      expect(find.text('SENT TO EMAIL INBOX'), findsOneWidget);
+      expect(find.text('Verify & Sign In'), findsOneWidget);
     },
   );
 

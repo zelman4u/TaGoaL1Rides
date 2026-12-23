@@ -208,7 +208,7 @@ class _PasugoRiderPanelState extends State<PasugoRiderPanel> {
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
               labelText: 'Alternative Unit Price (₱)',
-              prefixIcon: Icon(LucideIcons.banknote, size: 18),
+              prefixIcon: Icon(LucideIcons.philippinePeso, size: 18),
             ),
           ),
           const SizedBox(height: 10),

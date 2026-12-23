@@ -1037,6 +1037,15 @@ class PaymentRecord {
     this.bookingId,
     this.gatewaySessionId,
     this.gatewayReference,
+    this.gcashReferenceNumber,
+    this.gcashSenderName,
+    this.gcashSenderNumber,
+    this.proofImageUrl,
+    this.verificationMethod,
+    this.verificationSummary,
+    this.verifiedAmount,
+    this.verifiedBy,
+    this.rejectionReason,
     this.confirmedAt,
   });
 
@@ -1049,6 +1058,15 @@ class PaymentRecord {
   final String status;
   final String? gatewaySessionId;
   final String? gatewayReference;
+  final String? gcashReferenceNumber;
+  final String? gcashSenderName;
+  final String? gcashSenderNumber;
+  final String? proofImageUrl;
+  final String? verificationMethod;
+  final String? verificationSummary;
+  final double? verifiedAmount;
+  final String? verifiedBy;
+  final String? rejectionReason;
   final String receiptNumber;
   final String createdAt;
   final String? confirmedAt;
@@ -1064,6 +1082,17 @@ class PaymentRecord {
       status: _toString(json['status']),
       gatewaySessionId: json['gatewaySessionId']?.toString(),
       gatewayReference: json['gatewayReference']?.toString(),
+      gcashReferenceNumber: json['gcashReferenceNumber']?.toString(),
+      gcashSenderName: json['gcashSenderName']?.toString(),
+      gcashSenderNumber: json['gcashSenderNumber']?.toString(),
+      proofImageUrl: json['proofImageUrl']?.toString(),
+      verificationMethod: json['verificationMethod']?.toString(),
+      verificationSummary: json['verificationSummary']?.toString(),
+      verifiedAmount: json['verifiedAmount'] == null
+          ? null
+          : _toDouble(json['verifiedAmount']),
+      verifiedBy: json['verifiedBy']?.toString(),
+      rejectionReason: json['rejectionReason']?.toString(),
       receiptNumber: _toString(json['receiptNumber']),
       createdAt: _toString(json['createdAt']),
       confirmedAt: json['confirmedAt']?.toString(),
@@ -1234,6 +1263,40 @@ class AuditLog {
 }
 
 @immutable
+class GcashMerchantConfig {
+  const GcashMerchantConfig({
+    this.accountName = 'Tagoloan Rides Official',
+    this.mobileNumber = '',
+    this.qrImageUrl = '',
+    this.instructions = '',
+  });
+
+  final String accountName;
+  final String mobileNumber;
+  final String qrImageUrl;
+  final String instructions;
+
+  bool get isConfigured =>
+      mobileNumber.trim().isNotEmpty || qrImageUrl.trim().isNotEmpty;
+
+  factory GcashMerchantConfig.fromJson(Map<String, dynamic> json) {
+    return GcashMerchantConfig(
+      accountName: _toString(json['accountName'], 'Tagoloan Rides Official'),
+      mobileNumber: _toString(json['mobileNumber']),
+      qrImageUrl: _toString(json['qrImageUrl']),
+      instructions: _toString(json['instructions']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'accountName': accountName,
+    'mobileNumber': mobileNumber,
+    'qrImageUrl': qrImageUrl,
+    'instructions': instructions,
+  };
+}
+
+@immutable
 class SystemSettings {
   const SystemSettings({
     required this.platformName,
@@ -1244,6 +1307,7 @@ class SystemSettings {
     required this.notificationsEnabled,
     required this.autoAssignEnabled,
     required this.updatedAt,
+    this.gcashMerchant,
   });
 
   final String platformName;
@@ -1253,6 +1317,7 @@ class SystemSettings {
   final String emergencyHotline;
   final bool notificationsEnabled;
   final bool autoAssignEnabled;
+  final GcashMerchantConfig? gcashMerchant;
   final String updatedAt;
 
   factory SystemSettings.fromJson(Map<String, dynamic> json) {
@@ -1266,6 +1331,11 @@ class SystemSettings {
       emergencyHotline: _toString(json['emergencyHotline']),
       notificationsEnabled: _toBool(json['notificationsEnabled'], true),
       autoAssignEnabled: _toBool(json['autoAssignEnabled'], true),
+      gcashMerchant: json['gcashMerchant'] is Map<String, dynamic>
+          ? GcashMerchantConfig.fromJson(
+              json['gcashMerchant'] as Map<String, dynamic>,
+            )
+          : null,
       updatedAt: _toString(json['updatedAt']),
     );
   }
@@ -1278,6 +1348,7 @@ class SystemSettings {
     'emergencyHotline': emergencyHotline,
     'notificationsEnabled': notificationsEnabled,
     'autoAssignEnabled': autoAssignEnabled,
+    if (gcashMerchant != null) 'gcashMerchant': gcashMerchant!.toJson(),
   };
 }
 

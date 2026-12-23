@@ -757,7 +757,7 @@ class _AdminPasugoPanelState extends State<AdminPasugoPanel> {
         if (req.status != 'refunded' && req.status != 'cancelled')
           AdminModalAction(
             label: 'Refund Order',
-            icon: Icons.currency_exchange_rounded,
+            icon: Icons.replay_rounded,
             tone: AdminModalActionTone.danger,
             onPressed: () => _refundOrder(req),
           ),

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
+import { resolveDataDir } from './store';
 
 export interface EmailSendResult {
   delivered: boolean;
@@ -38,7 +39,7 @@ export class MailerService {
   private fromAddress: string;
   private outboxPath: string;
 
-  constructor(outboxPath = path.resolve(process.cwd(), 'data', 'email-outbox.json')) {
+  constructor(outboxPath = path.resolve(resolveDataDir(), 'email-outbox.json')) {
     this.outboxPath = outboxPath;
     const host = (process.env.SMTP_HOST ?? '').trim();
     const port = Number(process.env.SMTP_PORT ?? 587);

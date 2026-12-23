@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.2',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.2',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 3) || 3),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 3) || 3),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.3',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.3',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 4) || 4),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 4) || 4),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'v1.0.2: Accounts are only created after Email OTP verification (no locked emails/numbers on failed signup), strict 11-digit mobile number input, and real account status feedback.',
+      'v1.0.3: Real-money GCash Wallet Top-Up with receipt & reference verification, instant real-time balance confirmation, and aligned mobile E-Wallet UI.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',
@@ -746,6 +746,13 @@ function createSeedState(): DatabaseState {
     emergencyHotline: '911 / Tagoloan MDRRMO +63 88 890 1406',
     notificationsEnabled: true,
     autoAssignEnabled: false,
+    gcashMerchant: {
+      accountName: 'Tagoloan Rides Official',
+      mobileNumber: '',
+      qrImageUrl: '',
+      instructions:
+        'Send the exact amount via your GCash app to the official Tagoloan Rides GCash account, then enter the GCash Reference Number and upload a clear receipt screenshot. Your wallet will update in real time once verified.',
+    },
     updatedAt: now,
   };
 
@@ -1793,6 +1800,22 @@ export function createDefaultGamificationSeed(users: User[], now: string) {
   };
 }
 
+export function resolveDataDir(): string {
+  const envDir =
+    process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim() ||
+    process.env.DATA_DIR?.trim();
+  if (envDir) return path.resolve(envDir);
+  return path.resolve(process.cwd(), 'data');
+}
+
+export function resolveUploadsDir(): string {
+  const envDir =
+    process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim() ||
+    process.env.DATA_DIR?.trim();
+  if (envDir) return path.resolve(envDir, 'uploads');
+  return path.resolve(process.cwd(), 'uploads');
+}
+
 export class RiderStore {
   private filePath: string;
   private state: DatabaseState;
@@ -1802,9 +1825,55 @@ export class RiderStore {
     Array<{ lat: number; lng: number; mapX: number; mapY: number }>
   >();
 
-  constructor(filePath = path.resolve(process.cwd(), 'data', 'rider-db.json')) {
+  constructor(filePath = path.resolve(resolveDataDir(), 'rider-db.json')) {
     this.filePath = filePath;
     this.state = this.loadOrInit();
+    this.ensureConfiguredAdmin();
+  }
+
+  /**
+   * Ensures that if ADMIN_EMAIL & ADMIN_PASSWORD are configured in environment
+   * variables (e.g. Railway Variables), the single official Administrator account
+   * is always present even after fresh container restarts — while strictly
+   * preserving any existing single Administrator account without duplicating it.
+   */
+  private ensureConfiguredAdmin() {
+    if (this.hasAdmin()) return;
+    const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() ?? '';
+    const envPass = process.env.ADMIN_PASSWORD?.trim() ?? '';
+    if (!envEmail || !envEmail.includes('@') || envPass.length < 8) return;
+    const envName =
+      process.env.ADMIN_NAME?.trim() || 'Tagoloan Rides Administrator';
+    const rawPhone = (process.env.ADMIN_PHONE?.trim() ?? '').replace(/[^\d]/g, '');
+    const envPhone =
+      rawPhone.length === 11
+        ? rawPhone
+        : rawPhone.length === 12 && rawPhone.startsWith('63')
+          ? `0${rawPhone.slice(2)}`
+          : '09170000000';
+    const now = new Date().toISOString();
+    const adminId = this.createId('usr_admin');
+    this.state.users.push({
+      id: adminId,
+      role: 'admin',
+      fullName: envName,
+      email: envEmail,
+      phone: envPhone,
+      passwordHash: hashPassword(envPass),
+      avatarUrl: '/src/assets/images/avatar_driver_carlos_1796355008569.jpg',
+      status: 'active',
+      verified: true,
+      permissions: [
+        'manage_users',
+        'verify_riders',
+        'configure_fares',
+        'manage_finances',
+        'view_audit_logs',
+      ],
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.persistSync(this.state);
   }
 
   private loadOrInit(): DatabaseState {
@@ -1964,6 +2033,16 @@ export class RiderStore {
             parsed.userFeedback = Array.isArray(parsed.userFeedback)
               ? parsed.userFeedback
               : [];
+            this.persistSync(parsed);
+          }
+          if (parsed.systemSettings && !parsed.systemSettings.gcashMerchant) {
+            parsed.systemSettings.gcashMerchant = {
+              accountName: 'Tagoloan Rides Official',
+              mobileNumber: '',
+              qrImageUrl: '',
+              instructions:
+                'Send the exact amount via your GCash app to the official Tagoloan Rides GCash account, then enter the GCash Reference Number and upload a clear receipt screenshot. The system scans and verifies your receipt automatically in real time.',
+            };
             this.persistSync(parsed);
           }
           return parsed;

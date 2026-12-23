@@ -23,7 +23,9 @@ export type PaymentMethod = 'cash' | 'ewallet' | 'gateway';
 export type PaymentStatus =
   | 'unpaid'
   | 'pending_gateway'
+  | 'pending_verification'
   | 'paid'
+  | 'rejected'
   | 'refunded'
   | 'failed';
 
@@ -335,6 +337,16 @@ export interface PaymentRecord {
   status: PaymentStatus;
   gatewaySessionId?: string;
   gatewayReference?: string;
+  gcashReferenceNumber?: string;
+  gcashSenderName?: string;
+  gcashSenderNumber?: string;
+  proofImageUrl?: string;
+  proofImageHash?: string;
+  verificationMethod?: 'auto_vision' | 'auto_ocr' | 'admin_manual';
+  verificationSummary?: string;
+  verifiedAmount?: number;
+  verifiedBy?: string;
+  rejectionReason?: string;
   receiptNumber: string;
   createdAt: string;
   confirmedAt?: string;
@@ -390,6 +402,13 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export interface GcashMerchantConfig {
+  accountName: string;
+  mobileNumber: string;
+  qrImageUrl: string;
+  instructions: string;
+}
+
 export interface SystemSettings {
   platformName: string;
   operatingAreas: string[];
@@ -398,6 +417,7 @@ export interface SystemSettings {
   emergencyHotline: string;
   notificationsEnabled: boolean;
   autoAssignEnabled: boolean;
+  gcashMerchant?: GcashMerchantConfig;
   updatedAt: string;
 }
 

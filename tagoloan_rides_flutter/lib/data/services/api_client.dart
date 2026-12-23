@@ -268,6 +268,14 @@ class ApiClient {
     return AuthStatusResponse.fromJson(data);
   }
 
+  Future<void> logout() async {
+    try {
+      await _requestJson('POST', '/api/auth/logout');
+    } catch (_) {
+      // Best-effort server checkpoint flush before local logout
+    }
+  }
+
   Future<AuthSession> bootstrapAdmin({
     required String fullName,
     required String email,
@@ -624,18 +632,68 @@ class ApiClient {
     );
   }
 
-  Future<({bool requiresGatewayConfirmation, PaymentRecord payment})>
-  topupWallet(double amount) async {
+  Future<
+    ({
+      bool pendingVerification,
+      bool credited,
+      PaymentRecord payment,
+      double walletBalance,
+      String message,
+    })
+  >
+  submitGcashTopup({
+    required double amount,
+    required String gcashReferenceNumber,
+    required String proofImageUrl,
+    String? gcashSenderName,
+    String? gcashSenderNumber,
+  }) async {
     final data = await _requestJson(
       'POST',
       '/api/wallet/topup',
-      body: {'amount': amount},
+      body: {
+        'amount': amount,
+        'gcashReferenceNumber': gcashReferenceNumber.trim(),
+        'proofImageUrl': proofImageUrl.trim(),
+        if (gcashSenderName != null && gcashSenderName.trim().isNotEmpty)
+          'gcashSenderName': gcashSenderName.trim(),
+        if (gcashSenderNumber != null && gcashSenderNumber.trim().isNotEmpty)
+          'gcashSenderNumber': gcashSenderNumber.trim(),
+      },
     );
     return (
-      requiresGatewayConfirmation: data['requiresGatewayConfirmation'] == true,
+      pendingVerification: data['pendingVerification'] == true,
+      credited: data['credited'] == true,
       payment: PaymentRecord.fromJson(
         (data['payment'] as Map<String, dynamic>?) ?? const {},
       ),
+      walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0.0,
+      message: data['message']?.toString() ?? 'GCash top-up submitted.',
+    );
+  }
+
+  Future<({PaymentRecord payment, double walletBalance, String decision})>
+  adminReviewGcashTopup(
+    String paymentId, {
+    required String decision,
+    double? verifiedAmount,
+    String? notes,
+  }) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/admin/wallet/topups/$paymentId/review',
+      body: {
+        'decision': decision,
+        if (verifiedAmount != null) 'verifiedAmount': verifiedAmount,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
+    );
+    return (
+      payment: PaymentRecord.fromJson(
+        (data['payment'] as Map<String, dynamic>?) ?? const {},
+      ),
+      walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0.0,
+      decision: data['decision']?.toString() ?? decision,
     );
   }
 

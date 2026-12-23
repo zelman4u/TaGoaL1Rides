@@ -7,6 +7,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../../../../data/models/models.dart';
 import '../../../../data/services/api_client.dart';
 import '../../../../data/services/platform_guard.dart';
+import '../../../../data/services/server_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/responsive.dart';
 import '../../../core/widgets/app_walkthrough_guide.dart';
@@ -88,12 +89,27 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
   @override
   void initState() {
     super.initState();
-    // Discreet URL query activation on web: `/?setup=admin`
-    if (kIsWeb &&
+    final wantsSetup =
+        kIsWeb &&
         widget.portalMode != AppPortalMode.mobile &&
-        Uri.base.queryParameters['setup'] == 'admin') {
-      _view = _AuthView.operatorInit;
-      _loadAuthStatus();
+        Uri.base.queryParameters['setup'] == 'admin';
+    if (widget.portalMode == AppPortalMode.admin || wantsSetup) {
+      _loadAuthStatus(autoOpenSetupIfNoAdmin: wantsSetup);
+    }
+    if (widget.portalMode == AppPortalMode.admin) {
+      _prefillSavedAdminEmail();
+    }
+  }
+
+  Future<void> _prefillSavedAdminEmail() async {
+    final savedEmail = await ServerConfig.loadLastAdminEmail();
+    if (!mounted) return;
+    if (savedEmail != null &&
+        savedEmail.isNotEmpty &&
+        _loginIdCtrl.text.trim().isEmpty) {
+      setState(() {
+        _loginIdCtrl.text = savedEmail;
+      });
     }
   }
 
@@ -120,10 +136,23 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
     super.dispose();
   }
 
-  Future<void> _loadAuthStatus() async {
+  Future<void> _loadAuthStatus({bool autoOpenSetupIfNoAdmin = false}) async {
     try {
       final status = await widget.api.authStatus();
-      if (mounted) setState(() => _authStatus = status);
+      if (!mounted) return;
+      setState(() {
+        _authStatus = status;
+        // STRICT SINGLE-ADMIN RULE: once 1 admin account exists, NEVER open
+        // workspace initialization on logout or reload — even if ?setup=admin
+        // remained in the browser address bar.
+        if (status.hasAdmin) {
+          if (_view == _AuthView.operatorInit) {
+            _view = _AuthView.login;
+          }
+        } else if (autoOpenSetupIfNoAdmin) {
+          _view = _AuthView.operatorInit;
+        }
+      });
     } catch (_) {
       // Ignore quietly
     }
@@ -134,12 +163,16 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
     _logoTapCount += 1;
     if (_logoTapCount >= 5) {
       _logoTapCount = 0;
-      _loadAuthStatus();
-      setState(() {
-        _error = null;
-        _notice = null;
-        _view = _AuthView.operatorInit;
-      });
+      if (_authStatus?.hasAdmin == true) {
+        setState(() {
+          _error = null;
+          _notice =
+              'Administrator account is already saved. Only 1 administrator account is permitted — please sign in below.';
+          _view = _AuthView.login;
+        });
+        return;
+      }
+      _loadAuthStatus(autoOpenSetupIfNoAdmin: true);
     }
   }
 
@@ -1074,11 +1107,13 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
 
   Widget _buildUnifiedLogin(bool isDark) {
     final isWide = MediaQuery.sizeOf(context).width >= 960;
+    final isAdminPortal = widget.portalMode == AppPortalMode.admin;
+    final hasExistingAdmin = _authStatus?.hasAdmin == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Welcome Back',
+          isAdminPortal ? 'Admin Command Center' : 'Welcome Back',
           style: AppTheme.displayStyle(
             fontSize: isWide ? 25 : 21,
             color: isDark ? Colors.white : BrandColors.navy,
@@ -1086,12 +1121,47 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
         ),
         const SizedBox(height: 3),
         Text(
-          'Sign in with your Tagoloan Rides account to continue.',
+          isAdminPortal
+              ? 'Sign in with your saved Tagoloan Rides administrator account.'
+              : 'Sign in with your Tagoloan Rides account to continue.',
           style: TextStyle(
             fontSize: isWide ? 13.5 : 12.5,
             color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
           ),
         ),
+        if (isAdminPortal && hasExistingAdmin) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            decoration: BoxDecoration(
+              color: BrandColors.emerald.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: BrandColors.emerald.withValues(alpha: 0.30),
+              ),
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.verified_user_rounded,
+                  size: 16,
+                  color: BrandColors.emerald,
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Single Admin Account Saved · All platform data is preserved across sign-outs.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: BrandColors.emerald,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         SizedBox(height: isWide ? 22 : 14),
         TextField(
           controller: _loginIdCtrl,
@@ -1160,46 +1230,61 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
                   ),
                 ),
         ),
-        SizedBox(height: isWide ? 18 : 12),
-        Row(
-          children: [
-            Expanded(child: Divider(color: Theme.of(context).dividerColor)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    'New to Tagoloan Rides?',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isDark
-                          ? const Color(0xFF94A3B8)
-                          : const Color(0xFF64748B),
+        if (!isAdminPortal) ...[
+          SizedBox(height: isWide ? 18 : 12),
+          Row(
+            children: [
+              Expanded(child: Divider(color: Theme.of(context).dividerColor)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'New to Tagoloan Rides?',
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
+                      ),
                     ),
                   ),
                 ),
               ),
+              Expanded(child: Divider(color: Theme.of(context).dividerColor)),
+            ],
+          ),
+          SizedBox(height: isWide ? 14 : 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
             ),
-            Expanded(child: Divider(color: Theme.of(context).dividerColor)),
-          ],
-        ),
-        SizedBox(height: isWide ? 14 : 10),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(46),
+            onPressed: () => _switchAuthView(_AuthView.register),
+            icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+            label: const FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('Create an Account'),
+            ),
           ),
-          onPressed: () => _switchAuthView(_AuthView.register),
-          icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-          label: const FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text('Create an Account'),
+        ] else if (_authStatus != null && !_authStatus!.hasAdmin) ...[
+          SizedBox(height: isWide ? 16 : 12),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(46),
+            ),
+            onPressed: () => _switchAuthView(_AuthView.operatorInit),
+            icon: const Icon(Icons.admin_panel_settings_rounded, size: 18),
+            label: const FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('First-Time Setup: Initialize Single Admin Account'),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -1499,8 +1584,54 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
     );
   }
 
-  /// Hidden first-run initialization view — never linked from the public login UI.
+  /// Hidden first-run initialization view — strictly single-Admin only.
   Widget _buildOperatorInitView(bool isDark) {
+    if (_authStatus?.hasAdmin == true) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                onPressed: () => _switchAuthView(_AuthView.login),
+                icon: const Icon(Icons.arrow_back_rounded),
+              ),
+              Expanded(
+                child: Text(
+                  'Administrator Already Saved',
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.displayStyle(
+                    fontSize: 20,
+                    color: isDark ? Colors.white : BrandColors.navy,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: BrandColors.primary.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: BrandColors.primary.withValues(alpha: 0.28),
+              ),
+            ),
+            child: const Text(
+              'Only 1 Administrator account is permitted on Tagoloan Rides so your platform data is never overwritten or duplicated. Please sign in with your existing Administrator account.',
+              style: TextStyle(fontSize: 13, height: 1.45),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => _switchAuthView(_AuthView.login),
+            icon: const Icon(Icons.login_rounded, size: 18),
+            label: const Text('Back to Admin Sign In'),
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

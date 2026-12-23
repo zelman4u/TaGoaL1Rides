@@ -12,6 +12,7 @@ class ServerConfig {
   static const _keyBgSyncEnabled = 'tagoloan_bg_sync_enabled';
   static const _keySeenNotifIds = 'tagoloan_seen_notif_ids';
   static const _keyPermPromptShown = 'tagoloan_perm_prompt_shown';
+  static const _keyLastAdminEmail = 'tagoloan_last_admin_email';
 
   static bool _isLocalDevUrl(String url) {
     final lower = url.toLowerCase();
@@ -158,5 +159,18 @@ class ServerConfig {
   static Future<void> markPermissionPromptShown() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyPermPromptShown, true);
+  }
+
+  static Future<String?> loadLastAdminEmail() async {
+    final prefs = await SharedPreferences.getInstance();
+    final email = prefs.getString(_keyLastAdminEmail);
+    return (email != null && email.trim().isNotEmpty) ? email.trim() : null;
+  }
+
+  static Future<void> saveLastAdminEmail(String email) async {
+    final clean = email.trim();
+    if (clean.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyLastAdminEmail, clean);
   }
 }

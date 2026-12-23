@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { RiderStore } from './server/store';
+import { RiderStore, resolveUploadsDir } from './server/store';
 import { RealtimeHub } from './server/realtime';
 import { createApiRouter } from './server/routes';
 import { WeatherService } from './server/weather';
@@ -34,7 +34,7 @@ export function createRiderApp(customDbPath?: string) {
   });
   app.use(express.json({ limit: '12mb' }));
 
-  const uploadsDir = path.resolve(process.cwd(), 'uploads');
+  const uploadsDir = resolveUploadsDir();
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
   }
