@@ -64,9 +64,225 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
   const shouldExposeDevOtp = () =>
     process.env.NODE_ENV !== 'production' && !mailer.isSmtpConfigured();
 
+  interface PendingRegistrationRecord {
+    id: string;
+    role: 'passenger' | 'rider';
+    fullName: string;
+    email: string;
+    phone: string;
+    passwordHash: string;
+    referralCode?: string;
+    categoryId?: string;
+    licenseNumber: string;
+    govIdNumber: string;
+    vehicleMakeModel: string;
+    plateNumber: string;
+    vehicleColor: string;
+    vehiclePhotoRef: string;
+    franchisePermitNumber: string;
+    createdAtMs: number;
+    expiresAtMs: number;
+  }
+
+  // Holds unverified registration attempts in memory ONLY until the 6-digit email OTP is verified.
+  // Never writes to state.users until OTP verification succeeds!
+  const pendingRegistrations = new Map<string, PendingRegistrationRecord>();
+  const PENDING_REG_TTL_MS = 15 * 60 * 1000;
+
+  function pruneExpiredPendingRegistrations() {
+    const now = Date.now();
+    for (const [k, rec] of pendingRegistrations.entries()) {
+      if (now > rec.expiresAtMs) pendingRegistrations.delete(k);
+    }
+  }
+
+  /**
+   * Enforces an exact 11-digit mobile number (e.g. 09171234567).
+   * Accepts legacy +639XXXXXXXXX format by normalizing to 09XXXXXXXXX (11 digits).
+   */
+  function normalizeElevenDigitPhone(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const compact = raw.trim().replace(/[\s\-()]/g, '');
+    if (/^\+639\d{9}$/.test(compact)) {
+      return `0${compact.slice(3)}`;
+    }
+    if (/^639\d{9}$/.test(compact)) {
+      return `0${compact.slice(2)}`;
+    }
+    if (/^\d{11}$/.test(compact)) {
+      return compact;
+    }
+    return null;
+  }
+
+  function phoneDigitsComparable(raw: string): string {
+    return normalizeElevenDigitPhone(raw) ?? raw.trim().toLowerCase();
+  }
+
+  function commitAccountFromRegistration(
+    rec: Omit<PendingRegistrationRecord, 'id' | 'createdAtMs' | 'expiresAtMs'>,
+    emailVerified: boolean,
+  ): string {
+    const state = store.getState();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const userId = store.createId(rec.role === 'passenger' ? 'usr_pas' : 'usr_rdr');
+    const avatarUrl =
+      rec.role === 'passenger'
+        ? '/src/assets/images/avatar_passenger_muhammad_1796355008552.jpg'
+        : '/src/assets/images/avatar_driver_carlos_1796355008569.jpg';
+
+    state.users.push({
+      id: userId,
+      role: rec.role,
+      fullName: rec.fullName,
+      email: rec.email,
+      phone: rec.phone,
+      passwordHash: rec.passwordHash,
+      avatarUrl,
+      status: rec.role === 'passenger' ? 'active' : 'pending_approval',
+      verified: rec.role === 'passenger',
+      emailVerified,
+      twoFactorEnabled: false,
+      permissions: rec.role === 'passenger' ? ['book_ride', 'rate_rider', 'wallet_pay'] : [],
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    if (rec.role === 'passenger') {
+      state.passengers.push({
+        userId,
+        walletBalance: 0,
+        totalTrips: 0,
+        rating: 5.0,
+        savedLocations: [],
+      });
+      store.addNotification({
+        userId,
+        title: 'Welcome to Tagoloan Rides',
+        message: 'Your passenger account is verified and active. Set your pickup to book a ride.',
+        kind: 'system',
+      });
+      gamification.ensureAccount(userId, rec.referralCode);
+      store.save();
+      return userId;
+    }
+
+    const cat =
+      state.rideCategories.find((c) => c.id === rec.categoryId) ?? state.rideCategories[0];
+    const vehicleId = store.createId('veh');
+    const deadlineIso = new Date(nowMs + RIDER_COMPLIANCE_WINDOW_MS).toISOString();
+
+    state.riders.push({
+      userId,
+      verificationStatus: 'pending',
+      isOnline: false,
+      currentLocation: {
+        lat: 8.5394,
+        lng: 124.7538,
+        mapX: 25,
+        mapY: 44,
+        updatedAt: now,
+      },
+      rating: 5.0,
+      smoothRideScore: 100,
+      completedTrips: 0,
+      licenseNumber: rec.licenseNumber,
+      govIdNumber: rec.govIdNumber,
+      vehicleId,
+      complianceDeadlineAt: deadlineIso,
+    });
+    state.vehicles.push({
+      id: vehicleId,
+      riderId: userId,
+      categoryId: cat.id,
+      makeModel: rec.vehicleMakeModel,
+      plateNumber: rec.plateNumber,
+      color: rec.vehicleColor || 'Pearl White',
+      year: 2025,
+      imageUrl: cat.defaultImageUrl,
+      seats: cat.maxPassengers,
+    });
+    if (rec.licenseNumber) {
+      state.riderDocuments.push({
+        id: store.createId('doc'),
+        riderId: userId,
+        docType: 'drivers_license',
+        documentNumber: rec.licenseNumber,
+        fileUrl: avatarUrl,
+        status: 'pending',
+        uploadedAt: now,
+      });
+    }
+    if (rec.govIdNumber) {
+      state.riderDocuments.push({
+        id: store.createId('doc'),
+        riderId: userId,
+        docType: 'government_id',
+        documentNumber: rec.govIdNumber,
+        fileUrl: avatarUrl,
+        status: 'pending',
+        uploadedAt: now,
+      });
+    }
+    if (rec.plateNumber) {
+      state.riderDocuments.push({
+        id: store.createId('doc'),
+        riderId: userId,
+        docType: 'vehicle_registration',
+        documentNumber: rec.plateNumber,
+        fileUrl: cat.defaultImageUrl,
+        status: 'pending',
+        uploadedAt: now,
+      });
+    }
+    if (rec.vehiclePhotoRef) {
+      state.riderDocuments.push({
+        id: store.createId('doc'),
+        riderId: userId,
+        docType: 'vehicle_photo',
+        documentNumber: rec.vehiclePhotoRef,
+        fileUrl: cat.defaultImageUrl,
+        status: 'pending',
+        uploadedAt: now,
+      });
+    }
+    if (rec.franchisePermitNumber) {
+      state.riderDocuments.push({
+        id: store.createId('doc'),
+        riderId: userId,
+        docType: 'franchise_permit',
+        documentNumber: rec.franchisePermitNumber,
+        fileUrl: cat.defaultImageUrl,
+        status: 'pending',
+        uploadedAt: now,
+      });
+    }
+
+    const compliance = store.getRiderComplianceStatus(userId, nowMs);
+    if (compliance.allRequirementsMet) {
+      const r = state.riders.find((x) => x.userId === userId);
+      if (r) r.requirementsSubmittedAt = now;
+    }
+
+    store.addNotification({
+      userId,
+      title: 'Application Pending Validation',
+      message:
+        'Your rider account is verified and temporarily locked pending administrator approval. Complete all required compliance documents inside your Rider Portal within 4 days.',
+      kind: 'verification',
+    });
+    hub.sendToRole('admin', 'rider:application_created', { riderId: userId });
+    onboarding.ensureProgressForUser(userId, 'rider');
+    gamification.ensureAccount(userId);
+    store.save();
+    return userId;
+  }
+
   async function issueEmailChallenge(
     user: { id: string; fullName: string; email: string },
     purpose: 'verify_email' | 'login_2fa',
+    opts: { isPendingRegistration?: boolean } = {},
   ) {
     const code = otpStore.issue(user.email, purpose);
     const mailRes = await mailer.sendOtpEmail({
@@ -79,23 +295,31 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     const maskedEmail = maskEmailAddress(user.email);
     const liveDelivered =
       mailRes.delivered && (mailRes.channel === 'smtp' || mailRes.channel === 'https_api');
+    const deliveredOk = liveDelivered || process.env.NODE_ENV !== 'production';
     const payload: Record<string, unknown> = {
       requiresOtp: true,
+      accountCreated: !opts.isPendingRegistration,
+      emailDelivered: liveDelivered,
+      deliveryError: mailRes.error ?? null,
       challengeToken,
       purpose,
       maskedEmail,
       deliveryChannel: liveDelivered ? 'smtp' : mailRes.channel,
       resendCooldownSec: 30,
       message: liveDelivered
-        ? `A 6-digit security code has been emailed to ${maskedEmail}.`
+        ? opts.isPendingRegistration
+          ? `Verification code sent to ${maskedEmail}. Your account is NOT created yet — enter the 6-digit code to finish creating your account.`
+          : `A 6-digit security code has been emailed to ${maskedEmail}.`
         : mailRes.error
-          ? `Email delivery failed (${mailRes.error}). Check SMTP/Resend variables on the server.`
-          : `6-digit security code generated for ${maskedEmail} (configure SMTP or RESEND_API_KEY in Railway Variables for live inbox delivery).`,
+          ? `Email delivery failed (${mailRes.error}). Account was NOT created.`
+          : opts.isPendingRegistration
+            ? `6-digit verification code ready for ${maskedEmail}. Enter the code to create your account.`
+            : `6-digit security code generated for ${maskedEmail} (configure SMTP or BREVO_API_KEY for live inbox delivery).`,
     };
     if (shouldExposeDevOtp()) {
       payload.devPreviewCode = code;
     }
-    return payload;
+    return { payload, deliveredOk, liveDelivered, error: mailRes.error };
   }
   // In-memory atomic lock guarding concurrent multi-rider accept clicks
   const claimingBookingIds = new Set<string>();
@@ -295,8 +519,19 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
 
     if (needsEmailVerify || needs2fa) {
       const purpose = needsEmailVerify ? 'verify_email' : 'login_2fa';
-      const challengePayload = await issueEmailChallenge(user, purpose);
-      res.json(challengePayload);
+      const challengeResult = await issueEmailChallenge(user, purpose);
+      if (!challengeResult.deliveredOk) {
+        res.status(503).json({
+          error:
+            challengeResult.error
+              ? `Could not send verification email (${challengeResult.error}). Please try again later.`
+              : 'Email verification service is temporarily unavailable. Please try again later.',
+          emailDelivered: false,
+          code: 'EMAIL_OTP_DELIVERY_FAILED',
+        });
+        return;
+      }
+      res.json(challengeResult.payload);
       return;
     }
 
@@ -304,6 +539,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
   });
 
   router.post('/auth/verify-challenge-otp', authLimiter, async (req, res) => {
+    pruneExpiredPendingRegistrations();
     const { challengeToken, code } = req.body ?? {};
     if (typeof challengeToken !== 'string' || typeof code !== 'string') {
       res.status(400).json({ error: 'Verification challenge token and 6-digit code are required.' });
@@ -312,10 +548,82 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     const challenge = verifyChallengeToken(challengeToken);
     if (!challenge) {
       res.status(401).json({
-        error: 'Verification session expired. Please sign in again to request a new code.',
+        error: 'Verification session expired. Please register or sign in again to request a new code.',
       });
       return;
     }
+
+    // Case A: Deferred new account registration — commit the real account ONLY after valid OTP!
+    if (challenge.sub.startsWith('pending_')) {
+      const pending = pendingRegistrations.get(challenge.sub);
+      if (!pending || Date.now() > pending.expiresAtMs) {
+        pendingRegistrations.delete(challenge.sub);
+        res.status(401).json({
+          error: 'Registration session expired before verification. Your account was not created — please register again.',
+          accountCreated: false,
+        });
+        return;
+      }
+      const ok = otpStore.verify(pending.email, 'verify_email', code);
+      if (!ok) {
+        res.status(401).json({
+          error: 'Invalid or expired 6-digit OTP code. Account has not been created yet.',
+          accountCreated: false,
+        });
+        return;
+      }
+
+      const state = store.getState();
+      const dupEmail = state.users.find(
+        (u) => u.email.toLowerCase() === pending.email && u.emailVerified !== false,
+      );
+      const dupPhone = state.users.find(
+        (u) =>
+          phoneDigitsComparable(u.phone) === pending.phone &&
+          u.emailVerified !== false,
+      );
+      if (dupEmail || dupPhone) {
+        pendingRegistrations.delete(challenge.sub);
+        res.status(409).json({
+          error: 'Email or mobile number was already registered by another verified account.',
+          accountCreated: false,
+        });
+        return;
+      }
+
+      const userId = commitAccountFromRegistration(pending, true);
+      pendingRegistrations.delete(challenge.sub);
+      const createdUser = store.findUserById(userId)!;
+      store.addAuditLog({
+        actorId: createdUser.id,
+        actorName: createdUser.fullName,
+        actorRole: createdUser.role,
+        action: 'ACCOUNT_CREATED_EMAIL_OTP_VERIFIED',
+        targetType: 'user',
+        targetId: createdUser.id,
+        details: `Created & verified ${createdUser.role} account via 6-digit email OTP (${maskEmailAddress(createdUser.email)})`,
+      });
+      store.save();
+
+      mailer
+        .sendSecurityAlertEmail({
+          to: createdUser.email,
+          fullName: createdUser.fullName,
+          eventTitle: 'Welcome! Account Created & Email Verified',
+          details:
+            'Your Tagoloan Rides account has been successfully created and verified. You can enable Email Two-Factor Authentication (2FA) anytime inside your Profile Security settings.',
+        })
+        .catch(() => {});
+
+      res.json({
+        ...buildAuthSessionPayload(userId),
+        accountCreated: true,
+        message: 'Email verified! Your Tagoloan Rides account has been created.',
+      });
+      return;
+    }
+
+    // Case B: Existing account email verification or Login 2FA
     const user = store.findUserById(challenge.sub);
     if (!user) {
       res.status(404).json({ error: 'Account not found.' });
@@ -366,6 +674,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
   });
 
   router.post('/auth/resend-challenge-otp', authLimiter, async (req, res) => {
+    pruneExpiredPendingRegistrations();
     const { challengeToken } = req.body ?? {};
     if (typeof challengeToken !== 'string' || !challengeToken.trim()) {
       res.status(400).json({ error: 'Verification challenge token is required.' });
@@ -373,9 +682,47 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     }
     const challenge = verifyChallengeToken(challengeToken);
     if (!challenge) {
-      res.status(401).json({ error: 'Verification session expired. Please sign in again.' });
+      res.status(401).json({ error: 'Verification session expired. Please register or sign in again.' });
       return;
     }
+
+    if (challenge.sub.startsWith('pending_')) {
+      const pending = pendingRegistrations.get(challenge.sub);
+      if (!pending || Date.now() > pending.expiresAtMs) {
+        pendingRegistrations.delete(challenge.sub);
+        res.status(401).json({
+          error: 'Registration session expired. Your account was not created — please register again.',
+          accountCreated: false,
+        });
+        return;
+      }
+      const waitSec = otpStore.cooldownRemainingSec(pending.email, 'verify_email');
+      if (waitSec > 0) {
+        res.status(429).json({
+          error: `Please wait ${waitSec}s before requesting another code.`,
+          retryAfterSec: waitSec,
+        });
+        return;
+      }
+      const nextRes = await issueEmailChallenge(
+        { id: pending.id, fullName: pending.fullName, email: pending.email },
+        'verify_email',
+        { isPendingRegistration: true },
+      );
+      if (!nextRes.deliveredOk) {
+        res.status(503).json({
+          error: nextRes.error
+            ? `Could not resend verification email (${nextRes.error}). Your account has not been created.`
+            : 'Could not resend verification email right now. Please try again shortly.',
+          accountCreated: false,
+          emailDelivered: false,
+        });
+        return;
+      }
+      res.json({ sent: true, ...nextRes.payload });
+      return;
+    }
+
     const user = store.findUserById(challenge.sub);
     if (!user) {
       res.status(404).json({ error: 'Account not found.' });
@@ -389,8 +736,17 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       });
       return;
     }
-    const nextPayload = await issueEmailChallenge(user, challenge.purpose);
-    res.json({ sent: true, ...nextPayload });
+    const nextRes = await issueEmailChallenge(user, challenge.purpose);
+    if (!nextRes.deliveredOk) {
+      res.status(503).json({
+        error: nextRes.error
+          ? `Could not resend verification email (${nextRes.error}).`
+          : 'Could not resend verification email right now.',
+        emailDelivered: false,
+      });
+      return;
+    }
+    res.json({ sent: true, ...nextRes.payload });
   });
 
   router.post('/auth/request-otp', authLimiter, async (req, res) => {
@@ -539,215 +895,133 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       fullName.trim().length < 2 ||
       typeof email !== 'string' ||
       !email.includes('@') ||
-      typeof phone !== 'string' ||
-      phone.trim().length < 7 ||
       typeof password !== 'string' ||
       password.length < 8
     ) {
       res.status(400).json({
-        error: 'Full name, valid email, phone number, and password (8+ chars) are required.',
+        error: 'Full name, valid email, 11-digit mobile number, and password (8+ chars) are required.',
+        accountCreated: false,
       });
       return;
     }
 
-    const bannedEmail = store.isIdentifierBanned(email);
-    const bannedPhone = store.isIdentifierBanned(phone);
+    const normalizedPhone = normalizeElevenDigitPhone(phone);
+    if (!normalizedPhone) {
+      res.status(400).json({
+        error: 'Mobile number must be exactly 11 digits (e.g. 09171234567).',
+        accountCreated: false,
+      });
+      return;
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const bannedEmail = store.isIdentifierBanned(normalizedEmail);
+    const bannedPhone = store.isIdentifierBanned(normalizedPhone);
     if (bannedEmail || bannedPhone) {
       res.status(403).json({
         error: (bannedEmail ?? bannedPhone)!.reason,
         code: 'RIDER_BANNED_EXPIRED',
+        accountCreated: false,
       });
       return;
     }
 
+    pruneExpiredPendingRegistrations();
     const state = store.getState();
-    const dupEmail = state.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-    const dupPhone = state.users.find((u) => u.phone.toLowerCase() === phone.trim().toLowerCase());
+
+    // Clean up any stale unverified ghost record left over from an earlier failed OTP delivery
+    // so the user's email/phone is NEVER falsely locked as "already registered".
+    const staleUnverified = state.users.filter(
+      (u) =>
+        u.emailVerified === false &&
+        (u.email.toLowerCase() === normalizedEmail ||
+          phoneDigitsComparable(u.phone) === normalizedPhone),
+    );
+    if (staleUnverified.length > 0) {
+      const ghostIds = new Set(staleUnverified.map((u) => u.id));
+      state.users = state.users.filter((u) => !ghostIds.has(u.id));
+      state.passengers = state.passengers.filter((p) => !ghostIds.has(p.userId));
+      state.riders = state.riders.filter((r) => !ghostIds.has(r.userId));
+      state.vehicles = state.vehicles.filter((v) => !ghostIds.has(v.riderId));
+      state.riderDocuments = state.riderDocuments.filter((d) => !ghostIds.has(d.riderId));
+      store.save();
+    }
+
+    const dupEmail = state.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    const dupPhone = state.users.find(
+      (u) => phoneDigitsComparable(u.phone) === normalizedPhone,
+    );
     if (dupEmail || dupPhone) {
-      res.status(409).json({ error: 'Email or phone number is already registered.' });
+      res.status(409).json({
+        error: dupEmail
+          ? 'This email address is already registered to a verified account.'
+          : 'This 11-digit mobile number is already registered to a verified account.',
+        accountCreated: false,
+      });
       return;
     }
 
-    if (role === 'rider') {
-      // Vehicle & compliance requirements are completed inside the Rider Portal after registration.
-    }
-
-    const nowMs = Date.now();
-    const now = new Date(nowMs).toISOString();
-    const userId = store.createId(role === 'passenger' ? 'usr_pas' : 'usr_rdr');
-    const avatarUrl =
-      role === 'passenger'
-        ? '/src/assets/images/avatar_passenger_muhammad_1796355008552.jpg'
-        : '/src/assets/images/avatar_driver_carlos_1796355008569.jpg';
+    const registrationData = {
+      role: role as 'passenger' | 'rider',
+      fullName: fullName.trim(),
+      email: normalizedEmail,
+      phone: normalizedPhone,
+      passwordHash: hashPassword(password),
+      referralCode: typeof referralCode === 'string' && referralCode.trim() ? referralCode.trim() : undefined,
+      categoryId: typeof categoryId === 'string' ? categoryId : undefined,
+      licenseNumber: typeof licenseNumber === 'string' ? licenseNumber.trim() : '',
+      govIdNumber: typeof govIdNumber === 'string' ? govIdNumber.trim() : '',
+      vehicleMakeModel: typeof vehicleMakeModel === 'string' ? vehicleMakeModel.trim() : '',
+      plateNumber: typeof plateNumber === 'string' ? plateNumber.trim().toUpperCase() : '',
+      vehicleColor:
+        typeof vehicleColor === 'string' && vehicleColor.trim()
+          ? vehicleColor.trim()
+          : 'Pearl White',
+      vehiclePhotoRef: typeof vehiclePhotoRef === 'string' ? vehiclePhotoRef.trim() : '',
+      franchisePermitNumber:
+        typeof franchisePermitNumber === 'string' ? franchisePermitNumber.trim() : '',
+    };
 
     const requireEmailOtp = req.body?.requireEmailOtp === true;
-    state.users.push({
-      id: userId,
-      role,
-      fullName: fullName.trim(),
-      email: email.trim().toLowerCase(),
-      phone: phone.trim(),
-      passwordHash: hashPassword(password),
-      avatarUrl,
-      status: role === 'passenger' ? 'active' : 'pending_approval',
-      verified: role === 'passenger',
-      emailVerified: !requireEmailOtp,
-      twoFactorEnabled: false,
-      permissions: role === 'passenger' ? ['book_ride', 'rate_rider', 'wallet_pay'] : [],
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    if (role === 'passenger') {
-      state.passengers.push({
-        userId,
-        walletBalance: 0,
-        totalTrips: 0,
-        rating: 5.0,
-        savedLocations: [],
-      });
-      store.addNotification({
-        userId,
-        title: 'Welcome to Tagoloan Ride',
-        message: 'Your passenger account is active. Set your pickup to book a ride.',
-        kind: 'system',
-      });
-      gamification.ensureAccount(
-        userId,
-        typeof referralCode === 'string' ? referralCode : undefined,
-      );
-      store.save();
-      if (requireEmailOtp) {
-        const createdUser = store.findUserById(userId)!;
-        const challenge = await issueEmailChallenge(createdUser, 'verify_email');
-        res.status(201).json(challenge);
-        return;
-      }
-      res.status(201).json(buildAuthSessionPayload(userId));
-      return;
-    }
-
-    const cat =
-      state.rideCategories.find((c) => c.id === categoryId) ?? state.rideCategories[0];
-    const vehicleId = store.createId('veh');
-    const deadlineIso = new Date(nowMs + RIDER_COMPLIANCE_WINDOW_MS).toISOString();
-    const cleanLicense = typeof licenseNumber === 'string' ? licenseNumber.trim() : '';
-    const cleanGovId = typeof govIdNumber === 'string' ? govIdNumber.trim() : '';
-    const cleanModel = typeof vehicleMakeModel === 'string' ? vehicleMakeModel.trim() : '';
-    const cleanPlate = typeof plateNumber === 'string' ? plateNumber.trim().toUpperCase() : '';
-
-    state.riders.push({
-      userId,
-      verificationStatus: 'pending',
-      isOnline: false,
-      currentLocation: {
-        lat: 8.5394,
-        lng: 124.7538,
-        mapX: 25,
-        mapY: 44,
-        updatedAt: now,
-      },
-      rating: 5.0,
-      smoothRideScore: 100,
-      completedTrips: 0,
-      licenseNumber: cleanLicense,
-      govIdNumber: cleanGovId,
-      vehicleId,
-      complianceDeadlineAt: deadlineIso,
-    });
-    state.vehicles.push({
-      id: vehicleId,
-      riderId: userId,
-      categoryId: cat.id,
-      makeModel: cleanModel,
-      plateNumber: cleanPlate,
-      color: typeof vehicleColor === 'string' && vehicleColor.trim() ? vehicleColor.trim() : 'Pearl White',
-      year: 2025,
-      imageUrl: cat.defaultImageUrl,
-      seats: cat.maxPassengers,
-    });
-    if (cleanLicense) {
-      state.riderDocuments.push({
-        id: store.createId('doc'),
-        riderId: userId,
-        docType: 'drivers_license',
-        documentNumber: cleanLicense,
-        fileUrl: avatarUrl,
-        status: 'pending',
-        uploadedAt: now,
-      });
-    }
-    if (cleanGovId) {
-      state.riderDocuments.push({
-        id: store.createId('doc'),
-        riderId: userId,
-        docType: 'government_id',
-        documentNumber: cleanGovId,
-        fileUrl: avatarUrl,
-        status: 'pending',
-        uploadedAt: now,
-      });
-    }
-    if (cleanPlate) {
-      state.riderDocuments.push({
-        id: store.createId('doc'),
-        riderId: userId,
-        docType: 'vehicle_registration',
-        documentNumber: cleanPlate,
-        fileUrl: cat.defaultImageUrl,
-        status: 'pending',
-        uploadedAt: now,
-      });
-    }
-    if (typeof vehiclePhotoRef === 'string' && vehiclePhotoRef.trim()) {
-      state.riderDocuments.push({
-        id: store.createId('doc'),
-        riderId: userId,
-        docType: 'vehicle_photo',
-        documentNumber: vehiclePhotoRef.trim(),
-        fileUrl: cat.defaultImageUrl,
-        status: 'pending',
-        uploadedAt: now,
-      });
-    }
-    if (typeof franchisePermitNumber === 'string' && franchisePermitNumber.trim()) {
-      state.riderDocuments.push({
-        id: store.createId('doc'),
-        riderId: userId,
-        docType: 'franchise_permit',
-        documentNumber: franchisePermitNumber.trim(),
-        fileUrl: cat.defaultImageUrl,
-        status: 'pending',
-        uploadedAt: now,
-      });
-    }
-
-    const compliance = store.getRiderComplianceStatus(userId, nowMs);
-    if (compliance.allRequirementsMet) {
-      const r = state.riders.find((x) => x.userId === userId);
-      if (r) r.requirementsSubmittedAt = now;
-    }
-
-    store.addNotification({
-      userId,
-      title: 'Application Pending Validation',
-      message:
-        'Your rider account is temporarily locked pending administrator approval. Complete all 5 required compliance documents inside your Rider Portal within 4 days.',
-      kind: 'verification',
-    });
-    hub.sendToRole('admin', 'rider:application_created', { riderId: userId });
-    onboarding.ensureProgressForUser(userId, 'rider');
-    gamification.ensureAccount(userId);
-    store.save();
 
     if (requireEmailOtp) {
-      const createdUser = store.findUserById(userId)!;
-      const challenge = await issueEmailChallenge(createdUser, 'verify_email');
-      res.status(201).json(challenge);
+      // Do NOT save account to state.users yet! First deliver the verification OTP email.
+      const pendingId = store.createId('pending');
+      const challengeRes = await issueEmailChallenge(
+        { id: pendingId, fullName: registrationData.fullName, email: registrationData.email },
+        'verify_email',
+        { isPendingRegistration: true },
+      );
+
+      if (!challengeRes.deliveredOk) {
+        res.status(503).json({
+          accountCreated: false,
+          emailDelivered: false,
+          code: 'EMAIL_OTP_DELIVERY_FAILED',
+          error: challengeRes.error
+            ? `Account was NOT created because the OTP verification email could not be sent (${challengeRes.error}). Your email and mobile number were NOT taken.`
+            : 'Account was NOT created because the OTP email service is unavailable. Your email and mobile number were NOT taken.',
+        });
+        return;
+      }
+
+      const nowMs = Date.now();
+      pendingRegistrations.set(pendingId, {
+        id: pendingId,
+        ...registrationData,
+        createdAtMs: nowMs,
+        expiresAtMs: nowMs + PENDING_REG_TTL_MS,
+      });
+      res.status(201).json(challengeRes.payload);
       return;
     }
 
-    res.status(201).json(buildAuthSessionPayload(userId));
+    // Immediate registration path (non-OTP automated callers / tests)
+    const userId = commitAccountFromRegistration(registrationData, true);
+    res.status(201).json({
+      ...buildAuthSessionPayload(userId),
+      accountCreated: true,
+    });
   });
 
   // Compliance status & document submission for temporarily locked riders (cannot access Rider Portal)
@@ -899,8 +1173,15 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     if (typeof fullName === 'string' && fullName.trim().length >= 2) {
       user.fullName = fullName.trim();
     }
-    if (typeof phone === 'string' && phone.trim().length >= 7) {
-      user.phone = phone.trim();
+    if (typeof phone === 'string' && phone.trim().length > 0) {
+      const normalized = normalizeElevenDigitPhone(phone);
+      if (!normalized) {
+        res.status(400).json({
+          error: 'Mobile number must be exactly 11 digits (e.g. 09171234567).',
+        });
+        return;
+      }
+      user.phone = normalized;
     }
     // Passengers (and Admins) may freely customize their profile picture.
     // Riders' official profile pictures are ONLY updated automatically when Admin validates their submitted clear profile_photo!

@@ -1686,6 +1686,8 @@ class OtpChallengeResponse {
     required this.deliveryChannel,
     required this.resendCooldownSec,
     required this.message,
+    this.accountCreated = false,
+    this.emailDelivered = true,
     this.devPreviewCode,
   });
 
@@ -1695,6 +1697,8 @@ class OtpChallengeResponse {
   final String deliveryChannel; // 'smtp' | 'local_outbox'
   final int resendCooldownSec;
   final String message;
+  final bool accountCreated;
+  final bool emailDelivered;
   final String? devPreviewCode;
 
   factory OtpChallengeResponse.fromJson(Map<String, dynamic> json) {
@@ -1705,6 +1709,8 @@ class OtpChallengeResponse {
       deliveryChannel: _toString(json['deliveryChannel'], 'local_outbox'),
       resendCooldownSec: _toInt(json['resendCooldownSec'], 30),
       message: _toString(json['message']),
+      accountCreated: _toBool(json['accountCreated']),
+      emailDelivered: _toBool(json['emailDelivered'], true),
       devPreviewCode: json['devPreviewCode']?.toString(),
     );
   }

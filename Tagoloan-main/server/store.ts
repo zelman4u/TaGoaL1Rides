@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.1',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.1',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 2) || 2),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 2) || 2),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.2',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.2',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 3) || 3),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 3) || 3),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'v1.0.1: Connects directly to live Railway server, adds in-app Customer Service & App Upgrade feedback hub, real-GPS tracking, and Pasa-Buy updates.',
+      'v1.0.2: Accounts are only created after Email OTP verification (no locked emails/numbers on failed signup), strict 11-digit mobile number input, and real account status feedback.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',
@@ -2007,8 +2007,18 @@ export class RiderStore {
 
   findUserByEmailOrPhone(identifier: string): User | undefined {
     const normalized = identifier.trim().toLowerCase();
+    const toLocal11 = (raw: string) => {
+      const compact = raw.trim().replace(/[\s\-()]/g, '');
+      if (/^\+639\d{9}$/.test(compact)) return `0${compact.slice(3)}`;
+      if (/^639\d{9}$/.test(compact)) return `0${compact.slice(2)}`;
+      return compact.toLowerCase();
+    };
+    const normPhone = toLocal11(normalized);
     return this.state.users.find(
-      (u) => u.email.toLowerCase() === normalized || u.phone.toLowerCase() === normalized,
+      (u) =>
+        u.email.toLowerCase() === normalized ||
+        u.phone.toLowerCase() === normalized ||
+        toLocal11(u.phone) === normPhone,
     );
   }
 

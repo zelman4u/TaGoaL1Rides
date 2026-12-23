@@ -45,6 +45,12 @@ function requestJson(
 }
 
 test('Separate-step Email OTP verification on registration, Login 2FA challenge token security, resend cooldown, and password reset email', async () => {
+  // Never hit live SMTP/Brevo/Resend from automated unit tests
+  delete process.env.SMTP_HOST;
+  delete process.env.SMTP_USER;
+  delete process.env.SMTP_PASS;
+  delete process.env.BREVO_API_KEY;
+  delete process.env.RESEND_API_KEY;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tagoloan-email-otp-test-'));
   const dbPath = path.join(tmpDir, 'db.json');
   const { app, hub } = createRiderApp(dbPath);

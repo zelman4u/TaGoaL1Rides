@@ -1,6 +1,7 @@
 import 'package:animations/animations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
 import '../../../../data/models/models.dart';
@@ -204,6 +205,40 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
   }
 
   Future<void> _handleRegister() async {
+    final fullName = _regNameCtrl.text.trim();
+    final email = _regEmailCtrl.text.trim();
+    final phone = _regPhoneCtrl.text.trim();
+    final password = _regPassCtrl.text;
+
+    if (fullName.length < 2) {
+      setState(() {
+        _error = 'Account not created: please enter your full name (at least 2 characters).';
+        _notice = null;
+      });
+      return;
+    }
+    if (!email.contains('@') || !email.contains('.')) {
+      setState(() {
+        _error = 'Account not created: please enter a valid email address for OTP verification.';
+        _notice = null;
+      });
+      return;
+    }
+    if (!RegExp(r'^\d{11}$').hasMatch(phone)) {
+      setState(() {
+        _error = 'Account not created: mobile number must be exactly 11 digits (e.g. 09171234567).';
+        _notice = null;
+      });
+      return;
+    }
+    if (password.length < 8) {
+      setState(() {
+        _error = 'Account not created: password must be at least 8 characters.';
+        _notice = null;
+      });
+      return;
+    }
+
     setState(() {
       _loading = true;
       _error = null;
@@ -212,10 +247,10 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
     try {
       final payload = <String, dynamic>{
         'role': _regRole,
-        'fullName': _regNameCtrl.text.trim(),
-        'email': _regEmailCtrl.text.trim(),
-        'phone': _regPhoneCtrl.text.trim(),
-        'password': _regPassCtrl.text,
+        'fullName': fullName,
+        'email': email,
+        'phone': phone,
+        'password': password,
         'requireEmailOtp': true,
         if (_regRole == 'passenger' && _regReferralCtrl.text.trim().isNotEmpty)
           'referralCode': _regReferralCtrl.text.trim().toUpperCase(),
@@ -223,6 +258,10 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
       final result = await widget.api.register(payload);
       if (!mounted) return;
       if (result.otpChallenge != null) {
+        setState(() {
+          _notice =
+              'OTP sent to ${result.otpChallenge!.maskedEmail}. Account is not created until you verify the 6-digit code.';
+        });
         await _openSeparateOtpScreen(
           result.otpChallenge!,
           isNewRegistration: true,
@@ -231,9 +270,18 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
         AppWalkthroughStorage.markNewlyRegistered(result.session!.user.id);
         _completeIfAllowed(result.session!);
       }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _notice = null;
+      });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() {
+        _error = 'Account was NOT created: $e';
+        _notice = null;
+      });
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -1233,9 +1281,15 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
         SizedBox(height: gap),
         TextField(
           controller: _regPhoneCtrl,
-          keyboardType: TextInputType.phone,
+          keyboardType: TextInputType.number,
+          maxLength: 11,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(11),
+          ],
           decoration: InputDecoration(
-            labelText: 'Mobile Number (+63...)',
+            labelText: 'Mobile Number (11 digits, e.g. 09171234567)',
+            counterText: '',
             isDense: !isWide,
             contentPadding: fieldPad,
             prefixIcon: const Icon(Icons.phone_outlined, size: 19),
@@ -1481,7 +1535,16 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
         const SizedBox(height: 10),
         TextField(
           controller: _initPhoneCtrl,
-          decoration: const InputDecoration(labelText: 'Mobile Number'),
+          keyboardType: TextInputType.number,
+          maxLength: 11,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(11),
+          ],
+          decoration: const InputDecoration(
+            labelText: 'Mobile Number (11 digits)',
+            counterText: '',
+          ),
         ),
         const SizedBox(height: 10),
         TextField(

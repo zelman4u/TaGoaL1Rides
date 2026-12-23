@@ -173,7 +173,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'We sent a 6-digit one-time passcode to ${_challenge.maskedEmail}. Never share this code with anyone.',
+                  isEmailVerify
+                      ? 'We sent a 6-digit verification code to ${_challenge.maskedEmail}. Your account is NOT created yet — enter the code below to finalize creation. If you go back now, your email and phone will not be taken.'
+                      : 'We sent a 6-digit one-time passcode to ${_challenge.maskedEmail}. Never share this code with anyone.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -181,33 +183,57 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          (_challenge.deliveryChannel == 'smtp'
-                                  ? BrandColors.emerald
-                                  : BrandColors.primary)
-                              .withValues(alpha: 0.13),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      _challenge.deliveryChannel == 'smtp'
-                          ? 'SENT TO EMAIL INBOX (SMTP)'
-                          : 'LOCAL DEV EMAIL OUTBOX MODE',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: _challenge.deliveryChannel == 'smtp'
-                            ? BrandColors.emerald
-                            : BrandColors.primary,
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (isEmailVerify && !_challenge.accountCreated)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: BrandColors.amber.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'PENDING · ACCOUNT NOT CREATED YET',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: BrandColors.amber,
+                          ),
+                        ),
+                      ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            (_challenge.deliveryChannel == 'smtp'
+                                    ? BrandColors.emerald
+                                    : BrandColors.primary)
+                                .withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        _challenge.deliveryChannel == 'smtp'
+                            ? 'SENT TO EMAIL INBOX'
+                            : 'LOCAL DEV EMAIL OUTBOX',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: _challenge.deliveryChannel == 'smtp'
+                              ? BrandColors.emerald
+                              : BrandColors.primary,
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
                 if (_challenge.devPreviewCode != null) ...[
                   const SizedBox(height: 12),
@@ -293,7 +319,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                         )
                       : const Icon(Icons.verified_rounded, size: 18),
                   label: Text(
-                    _verifying ? 'Verifying Code...' : 'Verify & Continue',
+                    _verifying
+                        ? (isEmailVerify
+                              ? 'Creating Account...'
+                              : 'Verifying Code...')
+                        : (isEmailVerify
+                              ? 'Verify & Create Account'
+                              : 'Verify & Sign In'),
                   ),
                 ),
                 const SizedBox(height: 10),

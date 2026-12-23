@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -3123,9 +3124,15 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: _profilePhoneCtrl,
-                keyboardType: TextInputType.phone,
+                keyboardType: TextInputType.number,
+                maxLength: 11,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(11),
+                ],
                 decoration: const InputDecoration(
-                  labelText: 'Mobile Number',
+                  labelText: 'Mobile Number (11 digits)',
+                  counterText: '',
                   prefixIcon: Icon(Icons.phone_outlined, size: 18),
                 ),
               ),
@@ -3134,6 +3141,14 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                 onPressed: _savingProfile
                     ? null
                     : () async {
+                        final phone = _profilePhoneCtrl.text.trim();
+                        if (!RegExp(r'^\d{11}$').hasMatch(phone)) {
+                          _snack(
+                            'Mobile number must be exactly 11 digits (e.g. 09171234567).',
+                            isError: true,
+                          );
+                          return;
+                        }
                         setState(() => _savingProfile = true);
                         try {
                           final updated = await widget.api.updateProfile({

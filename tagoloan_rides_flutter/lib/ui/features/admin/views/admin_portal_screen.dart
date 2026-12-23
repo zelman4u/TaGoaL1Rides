@@ -3627,8 +3627,15 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: phoneCtrl,
+              keyboardType: TextInputType.number,
+              maxLength: 11,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(11),
+              ],
               decoration: const InputDecoration(
-                labelText: 'Mobile Number',
+                labelText: 'Mobile Number (11 digits)',
+                counterText: '',
                 prefixIcon: Icon(LucideIcons.phone, size: 18),
               ),
             ),

@@ -8,6 +8,12 @@ import { createRiderApp } from '../server';
 import { METRO_LOCATIONS, RiderStore } from './store';
 
 async function startTestServer() {
+  // Never hit live SMTP/Brevo/Resend from automated unit tests
+  delete process.env.SMTP_HOST;
+  delete process.env.SMTP_USER;
+  delete process.env.SMTP_PASS;
+  delete process.env.BREVO_API_KEY;
+  delete process.env.RESEND_API_KEY;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rider-realgps-'));
   const dbPath = path.join(tmpDir, 'db.json');
   const { app, store, hub } = createRiderApp(dbPath);
@@ -111,13 +117,13 @@ test('App Version & Admin Force Update API updates release config cleanly', asyn
   try {
     const ver = await api(srv.baseUrl, '/api/app-version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.data.latestVersion, '1.0.1');
-    assert.equal(ver.data.buildNumber, 2);
+    assert.equal(ver.data.latestVersion, '1.0.2');
+    assert.equal(ver.data.buildNumber, 3);
     assert.equal(ver.data.forceUpdate, true);
 
     const bootstrap = await api(srv.baseUrl, '/api/config/bootstrap');
     assert.equal(bootstrap.status, 200);
-    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.1');
+    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.2');
 
     // Bootstrap admin and publish v1.1.0 build 2
     const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
@@ -260,6 +266,104 @@ test('Customer Service & App Upgrade Feedback is strictly auth-only (blocked out
     assert.equal(myList.data.feedback.length, 1);
     assert.equal(myList.data.feedback[0].status, 'planned');
     assert.ok(myList.data.feedback[0].adminReply.includes('v1.1'));
+  } finally {
+    srv.cleanup();
+  }
+});
+
+test('Deferred OTP registration: 11-digit phone enforced, account NOT created until OTP verifies, email/phone never locked on unverified attempt', async () => {
+  const srv = await startTestServer();
+  try {
+    // 1. Reject 10-digit and 12-digit phone numbers (strictly 11 digits)
+    const badShort = await api(srv.baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'passenger',
+        fullName: 'Maria Santos',
+        email: 'maria.new@tagoloan.ph',
+        phone: '0917123456',
+        password: 'Password123!',
+        requireEmailOtp: true,
+      }),
+    });
+    assert.equal(badShort.status, 400);
+    assert.equal(badShort.data.accountCreated, false);
+
+    const badLong = await api(srv.baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'passenger',
+        fullName: 'Maria Santos',
+        email: 'maria.new@tagoloan.ph',
+        phone: '091712345678',
+        password: 'Password123!',
+        requireEmailOtp: true,
+      }),
+    });
+    assert.equal(badLong.status, 400);
+    assert.equal(badLong.data.accountCreated, false);
+
+    // 2. Valid 11-digit registration with requireEmailOtp=true -> pending ONLY, NOT in store.users yet!
+    const pendingRes = await api(srv.baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'passenger',
+        fullName: 'Maria Santos',
+        email: 'maria.new@tagoloan.ph',
+        phone: '09171234567',
+        password: 'Password123!',
+        requireEmailOtp: true,
+      }),
+    });
+    assert.equal(pendingRes.status, 201);
+    assert.equal(pendingRes.data.requiresOtp, true);
+    assert.equal(pendingRes.data.accountCreated, false);
+    assert.equal(srv.store.findUserByEmailOrPhone('maria.new@tagoloan.ph'), undefined);
+    assert.equal(srv.store.findUserByEmailOrPhone('09171234567'), undefined);
+
+    // 3. Because account is not created yet, retrying registration with same email/phone is NOT blocked with 409!
+    const retryPending = await api(srv.baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'passenger',
+        fullName: 'Maria Santos',
+        email: 'maria.new@tagoloan.ph',
+        phone: '09171234567',
+        password: 'Password123!',
+        requireEmailOtp: true,
+      }),
+    });
+    assert.equal(retryPending.status, 201);
+    assert.equal(retryPending.data.accountCreated, false);
+
+    // 4. Verify with 6-digit OTP -> NOW account is actually created!
+    const verified = await api(srv.baseUrl, '/api/auth/verify-challenge-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        challengeToken: retryPending.data.challengeToken,
+        code: retryPending.data.devPreviewCode,
+      }),
+    });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.data.accountCreated, true);
+    assert.ok(verified.data.token);
+    assert.equal(verified.data.user.phone, '09171234567');
+    assert.ok(srv.store.findUserByEmailOrPhone('09171234567'));
+
+    // 5. Now that it IS created & verified, duplicate registration IS rejected with 409
+    const dup = await api(srv.baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'passenger',
+        fullName: 'Duplicate User',
+        email: 'maria.new@tagoloan.ph',
+        phone: '09171234567',
+        password: 'Password123!',
+        requireEmailOtp: true,
+      }),
+    });
+    assert.equal(dup.status, 409);
+    assert.equal(dup.data.accountCreated, false);
   } finally {
     srv.cleanup();
   }
