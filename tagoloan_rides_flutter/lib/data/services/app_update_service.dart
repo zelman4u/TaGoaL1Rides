@@ -8,12 +8,12 @@ import '../models/models.dart';
 /// when publishing a new Android APK release.
 const String kAppVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '1.0.5',
+  defaultValue: '1.0.6',
 );
 
 const int kAppBuildNumber = int.fromEnvironment(
   'APP_BUILD_NUMBER',
-  defaultValue: 6,
+  defaultValue: 7,
 );
 
 class AppUpdateService {

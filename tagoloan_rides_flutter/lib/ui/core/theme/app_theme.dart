@@ -40,8 +40,8 @@ class BrandColors {
 class AppTheme {
   AppTheme._();
 
-  /// System font fallback chain that guarantees the Philippine Peso sign (`₱`, U+20B1)
-  /// renders cleanly across all Android, iOS, Windows, and Web devices instead of tofu boxes.
+  /// Font fallback chain backed by Plus Jakarta Sans + system sans-serif so `₱` (U+20B1)
+  /// NEVER renders as a missing-glyph `[X]` box on any Android OEM (Xiaomi, Samsung, Oppo, etc.).
   static const List<String> pesoFontFallback = [
     'Roboto',
     'Noto Sans',
@@ -53,15 +53,18 @@ class AppTheme {
   static TextStyle? _withPeso(TextStyle? style) =>
       style?.copyWith(fontFamilyFallback: pesoFontFallback);
 
+  /// Tabular numeric style using Plus Jakarta Sans (which natively includes `₱` U+20B1)
+  /// so prices, balances, and receipt numbers align cleanly with zero missing-glyph boxes.
   static TextStyle monoStyle({
     double fontSize = 13,
     FontWeight fontWeight = FontWeight.w700,
     Color? color,
   }) {
-    return GoogleFonts.jetBrainsMono(
+    return GoogleFonts.plusJakartaSans(
       fontSize: fontSize,
       fontWeight: fontWeight,
       color: color,
+      fontFeatures: const [FontFeature.tabularFigures()],
     ).copyWith(fontFamilyFallback: pesoFontFallback);
   }
 
@@ -115,7 +118,9 @@ class AppTheme {
     final borderColor = isDark
         ? BrandColors.darkBorder
         : const Color(0xFFE2E8F5);
-    final rawTheme = GoogleFonts.dmSansTextTheme(base.textTheme).copyWith(
+    // Use Plus Jakarta Sans across the entire TextTheme because it natively contains
+    // the Philippine Peso glyph (`₱`, U+20B1), preventing missing-glyph boxes on Android.
+    final rawTheme = GoogleFonts.plusJakartaSansTextTheme(base.textTheme).copyWith(
       headlineLarge: GoogleFonts.plusJakartaSans(
         fontWeight: FontWeight.w800,
         letterSpacing: -0.8,
@@ -196,7 +201,7 @@ class AppTheme {
           textStyle: GoogleFonts.plusJakartaSans(
             fontWeight: FontWeight.w700,
             fontSize: 14,
-          ),
+          ).copyWith(fontFamilyFallback: pesoFontFallback),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -209,7 +214,7 @@ class AppTheme {
           textStyle: GoogleFonts.plusJakartaSans(
             fontWeight: FontWeight.w700,
             fontSize: 13.5,
-          ),
+          ).copyWith(fontFamilyFallback: pesoFontFallback),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(

@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.5',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.5',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 6) || 6),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 6) || 6),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.6',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.6',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 7) || 7),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 7) || 7),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'v1.0.5: Crisp ₱ Peso symbol rendering across all Android phones, cleaner GCash Top-Up design, and polished E-Wallet experience.',
+      'v1.0.6: Native ₱ Peso glyph rendering across every screen, button, label, and numeric readout on all Android phones.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',
