@@ -40,6 +40,19 @@ class BrandColors {
 class AppTheme {
   AppTheme._();
 
+  /// System font fallback chain that guarantees the Philippine Peso sign (`₱`, U+20B1)
+  /// renders cleanly across all Android, iOS, Windows, and Web devices instead of tofu boxes.
+  static const List<String> pesoFontFallback = [
+    'Roboto',
+    'Noto Sans',
+    'Segoe UI',
+    'Arial',
+    'sans-serif',
+  ];
+
+  static TextStyle? _withPeso(TextStyle? style) =>
+      style?.copyWith(fontFamilyFallback: pesoFontFallback);
+
   static TextStyle monoStyle({
     double fontSize = 13,
     FontWeight fontWeight = FontWeight.w700,
@@ -49,7 +62,7 @@ class AppTheme {
       fontSize: fontSize,
       fontWeight: fontWeight,
       color: color,
-    );
+    ).copyWith(fontFamilyFallback: pesoFontFallback);
   }
 
   static TextStyle displayStyle({
@@ -63,7 +76,7 @@ class AppTheme {
       fontWeight: fontWeight,
       color: color,
       letterSpacing: letterSpacing,
-    );
+    ).copyWith(fontFamilyFallback: pesoFontFallback);
   }
 
   static ThemeData light() {
@@ -102,7 +115,7 @@ class AppTheme {
     final borderColor = isDark
         ? BrandColors.darkBorder
         : const Color(0xFFE2E8F5);
-    final textTheme = GoogleFonts.dmSansTextTheme(base.textTheme).copyWith(
+    final rawTheme = GoogleFonts.dmSansTextTheme(base.textTheme).copyWith(
       headlineLarge: GoogleFonts.plusJakartaSans(
         fontWeight: FontWeight.w800,
         letterSpacing: -0.8,
@@ -122,6 +135,23 @@ class AppTheme {
         fontWeight: FontWeight.w700,
         color: isDark ? Colors.white : BrandColors.navy,
       ),
+    );
+    final textTheme = TextTheme(
+      displayLarge: _withPeso(rawTheme.displayLarge),
+      displayMedium: _withPeso(rawTheme.displayMedium),
+      displaySmall: _withPeso(rawTheme.displaySmall),
+      headlineLarge: _withPeso(rawTheme.headlineLarge),
+      headlineMedium: _withPeso(rawTheme.headlineMedium),
+      headlineSmall: _withPeso(rawTheme.headlineSmall),
+      titleLarge: _withPeso(rawTheme.titleLarge),
+      titleMedium: _withPeso(rawTheme.titleMedium),
+      titleSmall: _withPeso(rawTheme.titleSmall),
+      bodyLarge: _withPeso(rawTheme.bodyLarge),
+      bodyMedium: _withPeso(rawTheme.bodyMedium),
+      bodySmall: _withPeso(rawTheme.bodySmall),
+      labelLarge: _withPeso(rawTheme.labelLarge),
+      labelMedium: _withPeso(rawTheme.labelMedium),
+      labelSmall: _withPeso(rawTheme.labelSmall),
     );
 
     return base.copyWith(

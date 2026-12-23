@@ -3056,9 +3056,9 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                   foregroundColor: Colors.white,
                 ),
                 onPressed: _loading ? null : () => _topupWallet(100),
-                icon: const Icon(LucideIcons.qrCode, size: 18),
+                icon: const Icon(LucideIcons.wallet, size: 18),
                 label: const Text(
-                  'Top Up via GCash (Real Transfer)',
+                  'Top Up with GCash',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -3068,65 +3068,51 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
         ).animate().fadeIn(duration: 320.ms).slideY(begin: 0.06, end: 0),
         const SizedBox(height: 16),
 
-        // 2. 1-Tap GCash Direct Checkout Status Card (full-width & aligned)
+        // 2. Clean GCash E-Wallet Info Card
         GlassCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          padding: const EdgeInsets.all(15),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: gcashBlue.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      LucideIcons.zap,
-                      color: gcashBlue,
-                      size: 18,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '1-Tap GCash Direct Checkout',
-                          style: AppTheme.displayStyle(fontSize: 14.5),
-                        ),
-                        Text(
-                          widget.config.gcashGateway?.isLive == true
-                              ? 'Connected Live · Instant real-balance check'
-                              : (widget.config.gcashGateway?.isTest == true
-                                    ? 'Sandbox Connected · Instant balance check'
-                                    : 'No screenshots or manual reference # needed'),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: gcashBlue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(
+                  LucideIcons.shieldCheck,
+                  color: gcashBlue,
+                  size: 19,
+                ),
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Just pick an amount and tap Pay with GCash. Confirm with your GCash MPIN & OTP: if your GCash balance is low it immediately returns Failed (₱0 added); if enough funds exist, your wallet updates automatically in real time.',
-                style: Theme.of(context).textTheme.bodySmall,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'GCash Instant Reload',
+                      style: AppTheme.displayStyle(fontSize: 14),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Reload securely with GCash and pay seamlessly for Pa-Ride and Pa-Sugo bookings.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
 
-        // 3. GCash Top-Up Verification Requests Status List
+        // 3. Recent GCash Top-Ups
         if (gcashTopups.isNotEmpty) ...[
           const SizedBox(height: 18),
           const ModernSectionHeader(
-            title: 'GCash Top-Up Verifications',
-            subtitle:
-                'Automatically scanned in real time — balance updates instantly when verified',
+            title: 'Recent GCash Top-Ups',
+            subtitle: 'Your latest E-Wallet reload history',
           ),
           const SizedBox(height: 8),
           for (final p in gcashTopups.take(10))

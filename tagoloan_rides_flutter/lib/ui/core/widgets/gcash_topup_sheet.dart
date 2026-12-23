@@ -70,7 +70,7 @@ class _GcashTopupSheetState extends State<_GcashTopupSheet>
   String? _statusMessage;
   Timer? _pollTimer;
 
-  static const _presets = <double>[50, 100, 200, 500, 1000];
+  static const _presets = <double>[50, 100, 200, 300, 500, 1000];
 
   @override
   void initState() {
@@ -296,7 +296,7 @@ class _GcashTopupSheetState extends State<_GcashTopupSheet>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '1-Tap GCash Top-Up',
+                          'GCash Top-Up',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTheme.displayStyle(
@@ -305,11 +305,9 @@ class _GcashTopupSheetState extends State<_GcashTopupSheet>
                           ),
                         ),
                         Text(
-                          gw?.isLive == true
-                              ? 'GCash Direct · Live Real-Time Balance Check'
-                              : (gw?.isTest == true
-                                    ? 'GCash Sandbox Mode · Instant Balance Check'
-                                    : 'Instant GCash Direct Checkout'),
+                          gw?.isTest == true
+                              ? 'GCash Sandbox · Instant reload'
+                              : 'Fast & secure E-Wallet reload',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,
@@ -354,61 +352,62 @@ class _GcashTopupSheetState extends State<_GcashTopupSheet>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.all(13),
-              decoration: BoxDecoration(
-                color: gcashBlue.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: gcashBlue.withValues(alpha: 0.25)),
-              ),
-              child: const Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(LucideIcons.zap, size: 18, color: Color(0xFF007DFE)),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'No screenshots or reference numbers needed. Tap Pay with GCash, confirm with your GCash MPIN + OTP, and your wallet credits automatically. Low GCash balance returns Failed immediately.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.4,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
             const Text(
-              'SELECT TOP-UP AMOUNT',
+              'SELECT AMOUNT',
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 11,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 0.6,
               ),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            const SizedBox(height: 10),
+            GridView.count(
+              crossAxisCount: 3,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 2.35,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
               children: [
                 for (final preset in _presets)
-                  ChoiceChip(
-                    label: Text(
-                      '₱${preset.toStringAsFixed(0)}',
-                      style: AppTheme.monoStyle(fontSize: 13),
-                    ),
-                    selected: (parsedAmt - preset).abs() < 0.01,
-                    selectedColor: gcashBlue.withValues(alpha: 0.18),
-                    onSelected: (_) => setState(() {
-                      _amountCtrl.text = preset.toStringAsFixed(0);
-                      _error = null;
-                    }),
+                  Builder(
+                    builder: (context) {
+                      final selected = (parsedAmt - preset).abs() < 0.01;
+                      return OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          backgroundColor: selected
+                              ? gcashBlue.withValues(alpha: 0.14)
+                              : null,
+                          side: BorderSide(
+                            color: selected
+                                ? gcashBlue
+                                : Theme.of(context).dividerColor,
+                            width: selected ? 1.6 : 1.0,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () => setState(() {
+                          _amountCtrl.text = preset.toStringAsFixed(0);
+                          _error = null;
+                        }),
+                        child: Text(
+                          '₱${preset.toStringAsFixed(0)}',
+                          style: AppTheme.monoStyle(
+                            fontSize: 13.5,
+                            color: selected
+                                ? gcashBlue
+                                : (isDark ? Colors.white : BrandColors.navy),
+                          ),
+                        ),
+                      );
+                    },
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             TextField(
               controller: _amountCtrl,
               keyboardType: const TextInputType.numberWithOptions(
@@ -416,7 +415,7 @@ class _GcashTopupSheetState extends State<_GcashTopupSheet>
               ),
               onChanged: (_) => setState(() => _error = null),
               decoration: const InputDecoration(
-                labelText: 'Top-Up Amount (₱20 – ₱10,000)',
+                labelText: 'Custom Amount (₱20 – ₱10,000)',
                 prefixIcon: Icon(LucideIcons.philippinePeso, size: 18),
               ),
             ),

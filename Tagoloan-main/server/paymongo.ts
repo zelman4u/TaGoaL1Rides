@@ -118,7 +118,7 @@ export async function createGcashCheckoutSession(
   const secretKey = getSecretKey();
   if (!secretKey) {
     throw new Error(
-      'GCash 1-Tap Checkout is not connected yet. Ask Admin to set PAYMONGO_SECRET_KEY in Railway Variables.',
+      'GCash online top-up is temporarily unavailable. Please try again shortly.',
     );
   }
 

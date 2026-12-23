@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.4',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.4',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 5) || 5),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 5) || 5),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.5',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.5',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 6) || 6),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 6) || 6),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'v1.0.4: 1-Tap GCash Checkout (mobile-game style) with instant real-balance verification, automatic failure alerts on low GCash funds, and zero receipt uploads.',
+      'v1.0.5: Crisp ₱ Peso symbol rendering across all Android phones, cleaner GCash Top-Up design, and polished E-Wallet experience.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',
@@ -2027,6 +2027,12 @@ export class RiderStore {
             parsed.appRelease =
               parsed.appRelease ?? createDefaultAppRelease(new Date().toISOString());
             this.persistSync(parsed);
+          } else {
+            const bundledRelease = createDefaultAppRelease(new Date().toISOString());
+            if ((parsed.appRelease.buildNumber ?? 0) < bundledRelease.buildNumber) {
+              parsed.appRelease = bundledRelease;
+              this.persistSync(parsed);
+            }
           }
           if ((parsed.schemaVersion ?? 5) < 6 || !Array.isArray(parsed.userFeedback)) {
             parsed.schemaVersion = 6;

@@ -2154,7 +2154,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       if (!gatewayStatus.configured) {
         res.status(503).json({
           error:
-            '1-Tap GCash Checkout is not connected yet. Ask Admin to add PAYMONGO_SECRET_KEY in Railway Variables.',
+            'GCash online top-up is temporarily unavailable. Please try again shortly or use Cash for your ride.',
           gatewayConfigured: false,
         });
         return;

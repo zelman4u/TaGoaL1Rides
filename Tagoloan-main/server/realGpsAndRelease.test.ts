@@ -131,13 +131,13 @@ test('App Version & Admin Force Update API updates release config cleanly', asyn
   try {
     const ver = await api(srv.baseUrl, '/api/app-version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.data.latestVersion, '1.0.4');
-    assert.equal(ver.data.buildNumber, 5);
+    assert.equal(ver.data.latestVersion, '1.0.5');
+    assert.equal(ver.data.buildNumber, 6);
     assert.equal(ver.data.forceUpdate, true);
 
     const bootstrap = await api(srv.baseUrl, '/api/config/bootstrap');
     assert.equal(bootstrap.status, 200);
-    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.4');
+    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.5');
 
     // Bootstrap admin and publish v1.1.0 build 2
     const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
