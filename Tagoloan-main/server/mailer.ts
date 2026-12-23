@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 
 export interface EmailSendResult {
   delivered: boolean;
-  channel: 'smtp' | 'local_outbox';
+  channel: 'smtp' | 'https_api' | 'local_outbox';
   messageId: string;
   recipient: string;
   error?: string;
@@ -16,7 +16,7 @@ export interface OutboxEmailRecord {
   subject: string;
   text: string;
   html: string;
-  channel: 'smtp' | 'local_outbox';
+  channel: 'smtp' | 'https_api' | 'local_outbox';
   createdAt: string;
 }
 
@@ -33,6 +33,8 @@ export function maskEmailAddress(email: string): string {
 export class MailerService {
   private transporter: nodemailer.Transporter | null = null;
   private smtpConfigured = false;
+  private resendApiKey = '';
+  private brevoApiKey = '';
   private fromAddress: string;
   private outboxPath: string;
 
@@ -42,12 +44,16 @@ export class MailerService {
     const port = Number(process.env.SMTP_PORT ?? 587);
     const user = (process.env.SMTP_USER ?? '').trim();
     const pass = (process.env.SMTP_PASS ?? '').trim();
-    const secure =
-      process.env.SMTP_SECURE === 'true' || port === 465;
+    const secure = process.env.SMTP_SECURE === 'true' || port === 465;
+
+    this.resendApiKey = (process.env.RESEND_API_KEY ?? '').trim();
+    this.brevoApiKey = (process.env.BREVO_API_KEY ?? '').trim();
 
     this.fromAddress =
-      (process.env.SMTP_FROM ?? '').trim() ||
-      (user ? `Tagoloan Ride Security <${user}>` : 'Tagoloan Ride Security <no-reply@tagoloanride.ph>');
+      (process.env.SMTP_FROM ?? '').trim().replace(/^["']|["']$/g, '') ||
+      (user
+        ? `Tagoloan Ride Security <${user}>`
+        : 'Tagoloan Ride Security <onboarding@resend.dev>');
 
     if (host && user && pass) {
       this.smtpConfigured = true;
@@ -56,20 +62,31 @@ export class MailerService {
         port,
         secure,
         auth: { user, pass },
+        connectionTimeout: 8000,
+        greetingTimeout: 6000,
+        socketTimeout: 9000,
       });
     }
   }
 
   isSmtpConfigured(): boolean {
-    return this.smtpConfigured;
+    return Boolean(this.resendApiKey || this.brevoApiKey || this.smtpConfigured);
   }
 
   getStatusSummary() {
+    const provider = this.resendApiKey
+      ? 'resend_https'
+      : this.brevoApiKey
+        ? 'brevo_https'
+        : this.smtpConfigured
+          ? 'smtp'
+          : 'local_outbox';
     return {
-      smtpConfigured: this.smtpConfigured,
+      smtpConfigured: this.isSmtpConfigured(),
+      provider,
       smtpHost: this.smtpConfigured ? (process.env.SMTP_HOST ?? '').trim() : null,
       fromAddress: this.fromAddress,
-      mode: this.smtpConfigured ? 'smtp_live' : 'local_outbox',
+      mode: this.isSmtpConfigured() ? 'live_email' : 'local_outbox',
       requireLoginOtpEnv: process.env.REQUIRE_LOGIN_OTP === 'true',
     };
   }
@@ -100,6 +117,78 @@ export class MailerService {
     const recipient = input.to.trim().toLowerCase();
     const nowIso = new Date().toISOString();
 
+    // 1. Resend HTTPS API (Port 443 — works on ALL Railway plans including Free/Trial)
+    if (this.resendApiKey) {
+      try {
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: this.fromAddress,
+            to: [recipient],
+            subject: input.subject,
+            text: input.text,
+            html: input.html,
+          }),
+          signal: AbortSignal.timeout(9000),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { id?: string; message?: string };
+        if (resp.ok) {
+          return {
+            delivered: true,
+            channel: 'https_api',
+            messageId: data.id || `resend_${Date.now()}`,
+            recipient,
+          };
+        }
+        console.error('[Mailer] Resend API error:', resp.status, data);
+      } catch (err) {
+        console.error('[Mailer] Resend HTTPS exception:', err);
+      }
+    }
+
+    // 2. Brevo HTTPS API (Port 443 — works on ALL Railway plans including Free/Trial)
+    if (this.brevoApiKey) {
+      try {
+        const emailMatch = /<([^>]+)>/.exec(this.fromAddress);
+        const senderEmail = emailMatch ? emailMatch[1].trim() : this.fromAddress;
+        const senderName = emailMatch
+          ? this.fromAddress.replace(emailMatch[0], '').trim() || 'Tagoloan Ride Security'
+          : 'Tagoloan Ride Security';
+        const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': this.brevoApiKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: senderName, email: senderEmail },
+            to: [{ email: recipient }],
+            subject: input.subject,
+            textContent: input.text,
+            htmlContent: input.html,
+          }),
+          signal: AbortSignal.timeout(9000),
+        });
+        const data = (await resp.json().catch(() => ({}))) as { messageId?: string; message?: string };
+        if (resp.ok) {
+          return {
+            delivered: true,
+            channel: 'https_api',
+            messageId: data.messageId || `brevo_${Date.now()}`,
+            recipient,
+          };
+        }
+        console.error('[Mailer] Brevo API error:', resp.status, data);
+      } catch (err) {
+        console.error('[Mailer] Brevo HTTPS exception:', err);
+      }
+    }
+
+    // 3. Direct SMTP (Gmail / Custom SMTP — works on local + Railway Hobby/Pro)
     if (this.smtpConfigured && this.transporter) {
       try {
         const info = await this.transporter.sendMail({
@@ -116,7 +205,8 @@ export class MailerService {
           recipient,
         };
       } catch (err) {
-        // Record to local outbox for troubleshooting while surfacing SMTP error cleanly
+        const errMsg = err instanceof Error ? err.message : 'SMTP delivery failed';
+        console.error('[Mailer] SMTP delivery failed:', errMsg);
         const fallbackId = `outbox_err_${Date.now()}`;
         this.recordLocalOutbox({
           id: fallbackId,
@@ -132,12 +222,12 @@ export class MailerService {
           channel: 'local_outbox',
           messageId: fallbackId,
           recipient,
-          error: err instanceof Error ? err.message : 'SMTP delivery failed',
+          error: errMsg,
         };
       }
     }
 
-    // Local development outbox mode when SMTP env vars are not set yet
+    // Local development outbox mode when email credentials are not configured yet
     const localId = `local_mail_${Date.now()}`;
     this.recordLocalOutbox({
       id: localId,

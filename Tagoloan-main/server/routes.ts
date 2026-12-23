@@ -77,17 +77,20 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     });
     const challengeToken = signChallengeToken(user.id, purpose);
     const maskedEmail = maskEmailAddress(user.email);
+    const liveDelivered =
+      mailRes.delivered && (mailRes.channel === 'smtp' || mailRes.channel === 'https_api');
     const payload: Record<string, unknown> = {
       requiresOtp: true,
       challengeToken,
       purpose,
       maskedEmail,
-      deliveryChannel: mailRes.channel,
+      deliveryChannel: liveDelivered ? 'smtp' : mailRes.channel,
       resendCooldownSec: 30,
-      message:
-        mailRes.channel === 'smtp'
-          ? `A 6-digit security code has been emailed to ${maskedEmail}.`
-          : `6-digit security code generated for ${maskedEmail} (configure SMTP in .env for live inbox delivery).`,
+      message: liveDelivered
+        ? `A 6-digit security code has been emailed to ${maskedEmail}.`
+        : mailRes.error
+          ? `Email delivery failed (${mailRes.error}). Check SMTP/Resend variables on the server.`
+          : `6-digit security code generated for ${maskedEmail} (configure SMTP or RESEND_API_KEY in Railway Variables for live inbox delivery).`,
     };
     if (shouldExposeDevOtp()) {
       payload.devPreviewCode = code;
@@ -173,12 +176,15 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
   // ==================== AUTH ROUTES ====================
 
   router.get('/auth/status', (_req, res) => {
+    const mailStatus = mailer.getStatusSummary();
     res.json({
       hasAdmin: store.hasAdmin(),
       envPasscodeConfigured: Boolean(
         process.env.ADMIN_BOOTSTRAP_PASSCODE &&
           process.env.ADMIN_BOOTSTRAP_PASSCODE.trim().length > 0,
       ),
+      emailOtpLive: mailStatus.smtpConfigured,
+      emailProvider: mailStatus.provider,
     });
   });
 
