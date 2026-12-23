@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tagoloan_rides/data/models/models.dart';
+import 'package:tagoloan_rides/data/services/api_client.dart';
 import 'package:tagoloan_rides/data/services/app_update_service.dart';
+import 'package:tagoloan_rides/ui/core/widgets/customer_service_feedback_sheet.dart';
 import 'package:tagoloan_rides/ui/core/widgets/force_update_gate.dart';
 import 'package:tagoloan_rides/ui/core/widgets/interactive_tagoloan_map.dart';
 
@@ -168,4 +170,32 @@ void main() {
     expect(find.textContaining('Stationary'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'CustomerServicePromptCard renders cleanly at 320px compact width',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: CustomerServicePromptCard(
+                api: ApiClient(),
+                role: 'passenger',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('Customer Service & App Upgrades'), findsOneWidget);
+      expect(find.text('Comment / Request App Upgrade'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

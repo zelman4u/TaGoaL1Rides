@@ -3,7 +3,6 @@ import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import { RiderStore } from './server/store';
 import { RealtimeHub } from './server/realtime';
 import { createApiRouter } from './server/routes';
@@ -155,6 +154,7 @@ async function startServer() {
   const useViteDev = !isProd && process.env.ENABLE_VITE_DEV === 'true';
 
   if (useViteDev) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

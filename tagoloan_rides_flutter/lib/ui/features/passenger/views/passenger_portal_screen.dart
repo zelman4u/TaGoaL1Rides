@@ -15,6 +15,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/responsive.dart';
 import '../../../core/widgets/app_walkthrough_guide.dart';
 import '../../../core/widgets/cartoon_fleet_stage.dart';
+import '../../../core/widgets/customer_service_feedback_sheet.dart';
 import '../../../core/widgets/gamification_widgets.dart';
 import '../../../core/widgets/help_learning_center.dart';
 import '../../../core/widgets/interactive_guided_tour.dart';
@@ -1928,6 +1929,12 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                 : _buildBookingFormCard(distKm, estMin, estimate),
           ),
         ),
+        const SizedBox(height: 16),
+        CustomerServicePromptCard(
+          api: widget.api,
+          role: 'passenger',
+          compact: true,
+        ),
         ],
       ],
     );
@@ -3335,6 +3342,11 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                   ),
             ],
           ),
+        ),
+        const SizedBox(height: 14),
+        CustomerServicePromptCard(
+          api: widget.api,
+          role: 'passenger',
         ),
         const SizedBox(height: 14),
         AppWalkthroughReplayCard(

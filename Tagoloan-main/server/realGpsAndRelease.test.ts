@@ -174,3 +174,93 @@ test('Production mode starts with clean real-operations state (no demo fake acco
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Customer Service & App Upgrade Feedback is strictly auth-only (blocked outside) and supports Admin data gathering & replies', async () => {
+  const srv = await startTestServer();
+  try {
+    // 1. Outside/unauthenticated requests MUST be rejected (401)
+    const unauthPost = await api(srv.baseUrl, '/api/feedback', {
+      method: 'POST',
+      body: JSON.stringify({
+        category: 'app_upgrade',
+        rating: 5,
+        subject: 'Public spam attempt',
+        comment: 'Should never be accepted without an account.',
+      }),
+    });
+    assert.equal(unauthPost.status, 401);
+
+    const unauthGet = await api(srv.baseUrl, '/api/feedback/my');
+    assert.equal(unauthGet.status, 401);
+
+    // 2. Signed-in passenger submits app upgrade request
+    const pasLogin = await api(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: 'muhammad@rider.app', password: 'Passenger123!' }),
+    });
+    assert.equal(pasLogin.status, 200);
+
+    const submitted = await api(srv.baseUrl, '/api/feedback', {
+      method: 'POST',
+      token: pasLogin.data.token,
+      body: JSON.stringify({
+        category: 'app_upgrade',
+        rating: 5,
+        subject: 'Add favorite Pasa-Buy store shortcuts',
+        comment: 'Would love one-tap Pasa-Buy favorites for Poblacion stores.',
+        desiredFeature: 'Favorite store quick pins',
+        priority: 'high',
+      }),
+    });
+    assert.equal(submitted.status, 201);
+    const feedbackId = submitted.data.feedback.id;
+    assert.equal(submitted.data.feedback.userRole, 'passenger');
+
+    // Passenger cannot read Admin overview
+    const forbiddenAdmin = await api(srv.baseUrl, '/api/admin/feedback', {
+      token: pasLogin.data.token,
+    });
+    assert.equal(forbiddenAdmin.status, 403);
+
+    // 3. Admin reads data-gathering summary and replies
+    const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Ops Admin',
+        email: 'admin-fb@tagoloan.ph',
+        password: 'AdminPassword123!',
+      }),
+    });
+    assert.equal(adminReg.status, 201);
+
+    const adminList = await api(srv.baseUrl, '/api/admin/feedback', {
+      token: adminReg.data.token,
+    });
+    assert.equal(adminList.status, 200);
+    assert.equal(adminList.data.summary.total, 1);
+    assert.equal(adminList.data.summary.upgradeRequestsCount, 1);
+    assert.equal(adminList.data.summary.avgRating, 5);
+
+    const replied = await api(srv.baseUrl, `/api/admin/feedback/${feedbackId}`, {
+      method: 'PATCH',
+      token: adminReg.data.token,
+      body: JSON.stringify({
+        status: 'planned',
+        adminReply: 'Great suggestion! Planned for Tagoloan Rides v1.1.',
+      }),
+    });
+    assert.equal(replied.status, 200);
+    assert.equal(replied.data.feedback.status, 'planned');
+
+    // Passenger sees Admin's reply in their own history
+    const myList = await api(srv.baseUrl, '/api/feedback/my', {
+      token: pasLogin.data.token,
+    });
+    assert.equal(myList.status, 200);
+    assert.equal(myList.data.feedback.length, 1);
+    assert.equal(myList.data.feedback[0].status, 'planned');
+    assert.ok(myList.data.feedback[0].adminReply.includes('v1.1'));
+  } finally {
+    srv.cleanup();
+  }
+});

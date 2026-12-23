@@ -57,6 +57,7 @@ import type {
   TransactionRecord,
   User,
   UserAchievementRecord,
+  UserFeedbackRecord,
   UserOnboardingProgressRecord,
   UserRewardAccount,
   UserRole,
@@ -131,6 +132,8 @@ export interface DatabaseState {
   userOnboardingProgress: UserOnboardingProgressRecord[];
   // Schema v5 — Mobile App Release & Force Update Configuration
   appRelease: AppReleaseConfig;
+  // Schema v6 — In-App Customer Service, Comments & App Upgrade Data Gathering (Authenticated Users Only)
+  userFeedback: UserFeedbackRecord[];
 }
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
@@ -761,7 +764,7 @@ function createSeedState(): DatabaseState {
   const finalAuditLogs = isRealProd ? [] : auditLogs;
 
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     users: finalUsers,
     passengers: finalPassengers,
     riders: finalRiders,
@@ -784,6 +787,7 @@ function createSeedState(): DatabaseState {
     ...createDefaultTagoloanRushSeed(now),
     ...createDefaultOnboardingSeed(now),
     appRelease: createDefaultAppRelease(now),
+    userFeedback: [],
   };
 }
 
@@ -1953,6 +1957,13 @@ export class RiderStore {
             parsed.schemaVersion = 5;
             parsed.appRelease =
               parsed.appRelease ?? createDefaultAppRelease(new Date().toISOString());
+            this.persistSync(parsed);
+          }
+          if ((parsed.schemaVersion ?? 5) < 6 || !Array.isArray(parsed.userFeedback)) {
+            parsed.schemaVersion = 6;
+            parsed.userFeedback = Array.isArray(parsed.userFeedback)
+              ? parsed.userFeedback
+              : [];
             this.persistSync(parsed);
           }
           return parsed;

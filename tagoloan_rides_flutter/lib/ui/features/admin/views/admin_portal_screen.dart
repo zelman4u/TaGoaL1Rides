@@ -62,6 +62,9 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
   AdminMessengerOverview? _messengerOverview;
   RushAdminOverview? _rushOverview;
   AdminOnboardingOverview? _onboardingOverview;
+  AdminFeedbackOverview? _feedbackOverview;
+  String _feedbackRoleFilter = 'all';
+  String _feedbackCategoryFilter = 'all';
   LiveFleetSnapshot? _liveFleet;
   ({double lat, double lng, int seq})? _mapFocus;
   Timer? _livePollTimer;
@@ -150,6 +153,7 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
           ev.type.startsWith('messenger:') ||
           ev.type.startsWith('rider:') ||
           ev.type.startsWith('support:') ||
+          ev.type.startsWith('feedback:') ||
           ev.type == 'gamification:updated') {
         _refreshAll();
       }
@@ -244,6 +248,10 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
       try {
         appRel = await widget.api.getAppVersion();
       } catch (_) {}
+      AdminFeedbackOverview? feedbackOv;
+      try {
+        feedbackOv = await widget.api.adminGetFeedback();
+      } catch (_) {}
       if (!mounted) return;
       final ov = results[0] as AdminOverviewResponse;
       final txData =
@@ -268,6 +276,7 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
         if (messengerOv != null) _messengerOverview = messengerOv;
         if (rushOv != null) _rushOverview = rushOv;
         if (onbOv != null) _onboardingOverview = onbOv;
+        if (feedbackOv != null) _feedbackOverview = feedbackOv;
         if (appRel != null) {
           _appRelease = appRel;
           _releaseVersionCtrl.text = appRel.latestVersion;
@@ -2480,19 +2489,204 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
     final openCount = _tickets.where((t) => t.status == 'open').length;
     final invCount = _tickets.where((t) => t.status == 'investigating').length;
     final resCount = _tickets.where((t) => t.status == 'resolved').length;
+    final fbOv = _feedbackOverview;
+    final allFeedback = fbOv?.feedback ?? const <UserFeedbackModel>[];
+    final filteredFeedback = allFeedback.where((f) {
+      if (_feedbackRoleFilter != 'all' && f.userRole != _feedbackRoleFilter) {
+        return false;
+      }
+      if (_feedbackCategoryFilter != 'all' &&
+          f.category != _feedbackCategoryFilter) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const AdminModuleHeader(
-          title: 'Safety & Support Desk',
-          subtitle: 'Track SOS escalations, lost items, payment disputes, and incident resolutions',
+          title: 'Customer Service, Feedback & Data Gathering',
+          subtitle:
+              'Review authenticated Passenger & Rider comments, app upgrade requests, and safety tickets',
         ),
         const SizedBox(height: 16),
         AdminSummaryStrip(
           items: [
             (
-              label: 'Total Tickets',
+              label: 'User Feedback',
+              value: '${fbOv?.total ?? 0}',
+              icon: Icons.forum_rounded,
+              color: BrandColors.violet,
+            ),
+            (
+              label: 'App Upgrade Ideas',
+              value: '${fbOv?.upgradeRequestsCount ?? 0}',
+              icon: Icons.auto_awesome_rounded,
+              color: BrandColors.primary,
+            ),
+            (
+              label: 'Avg App Rating',
+              value: (fbOv?.total ?? 0) > 0
+                  ? '★ ${fbOv!.avgRating.toStringAsFixed(1)}'
+                  : '—',
+              icon: Icons.star_rounded,
+              color: BrandColors.amber,
+            ),
+            (
+              label: 'Open / Needs Reply',
+              value: '${(fbOv?.openCount ?? 0) + openCount}',
+              icon: Icons.mark_chat_unread_rounded,
+              color: ((fbOv?.openCount ?? 0) + openCount) > 0
+                  ? BrandColors.rose
+                  : BrandColors.emerald,
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        AdminDataTableCard(
+          title: 'Customer Service Comments & App Upgrade Requests',
+          subtitle:
+              'Submitted strictly by signed-in Passengers & Riders — click any row to inspect & reply',
+          icon: Icons.rate_review_rounded,
+          countLabel: '${filteredFeedback.length} entries',
+          minRowHeight: 62,
+          maxRowHeight: 96,
+          toolbar: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'all', label: Text('All')),
+                  ButtonSegment(value: 'passenger', label: Text('Passengers')),
+                  ButtonSegment(value: 'rider', label: Text('Riders')),
+                ],
+                selected: {_feedbackRoleFilter},
+                onSelectionChanged: (s) =>
+                    setState(() => _feedbackRoleFilter = s.first),
+              ),
+              DropdownButton<String>(
+                value: _feedbackCategoryFilter,
+                items: const [
+                  DropdownMenuItem(value: 'all', child: Text('All Topics')),
+                  DropdownMenuItem(
+                    value: 'app_upgrade',
+                    child: Text('App Upgrades'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'customer_service',
+                    child: Text('Customer Service'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'bug_report',
+                    child: Text('Bug Reports'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'service_feedback',
+                    child: Text('Service Feedback'),
+                  ),
+                  DropdownMenuItem(value: 'safety', child: Text('Safety')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _feedbackCategoryFilter = v);
+                },
+              ),
+            ],
+          ),
+          onRowTap: (idx) {
+            if (idx < filteredFeedback.length) {
+              _openFeedbackModal(filteredFeedback[idx]);
+            }
+          },
+          emptyTitle: 'No user feedback collected yet',
+          emptySubtitle:
+              'Comments and app upgrade requests submitted by signed-in Passengers and Riders will appear here.',
+          columns: const [
+            'User & Role',
+            'Topic & Rating',
+            'Subject & Comment',
+            'Status',
+            'Submitted',
+          ],
+          rows: [
+            for (final fb in filteredFeedback)
+              [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      fb.userName,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    Text(
+                      '${fb.userRole.toUpperCase()} · ${fb.userEmail}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AdminPillBadge(
+                      label: fb.categoryLabel,
+                      color: fb.category == 'app_upgrade'
+                          ? BrandColors.violet
+                          : BrandColors.primary,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '★ ${fb.rating}/5 · ${fb.priority.toUpperCase()}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: BrandColors.amber,
+                      ),
+                    ),
+                  ],
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        fb.subject,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      Text(
+                        fb.comment,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                AdminPillBadge(label: fb.status),
+                Text(
+                  formatAdminTimestamp(fb.createdAt),
+                  style: AppTheme.monoStyle(fontSize: 11.5, color: Colors.grey),
+                ),
+              ],
+          ],
+        ),
+        const SizedBox(height: 20),
+        AdminSummaryStrip(
+          items: [
+            (
+              label: 'Safety Tickets',
               value: '${_tickets.length}',
               icon: Icons.support_agent_rounded,
               color: BrandColors.primary,
@@ -3015,6 +3209,148 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
   }
 
   // ==================== MODERN ANIMATED RECORD MODALS ====================
+
+  void _openFeedbackModal(UserFeedbackModel fb) {
+    showAdminRecordModal(
+      context,
+      title: fb.subject,
+      subtitle: '${fb.userName} (${fb.userRole.toUpperCase()}) · ${fb.categoryLabel}',
+      statusBadge: fb.status,
+      icon: Icons.rate_review_rounded,
+      accentColor: BrandColors.violet,
+      fields: [
+        AdminDetailField(label: 'Account Name', value: fb.userName),
+        AdminDetailField(label: 'Role', value: fb.userRole.toUpperCase()),
+        AdminDetailField(label: 'Email', value: fb.userEmail),
+        AdminDetailField(label: 'Phone', value: fb.userPhone, monospace: true),
+        AdminDetailField(
+          label: 'App Experience Rating',
+          value: '★ ${fb.rating} / 5',
+          valueColor: BrandColors.amber,
+        ),
+        AdminDetailField(
+          label: 'Urgency & App Version',
+          value: '${fb.priority.toUpperCase()} · v${fb.appVersion ?? '1.0.0'}',
+        ),
+        AdminDetailField(
+          label: 'User Comment',
+          value: fb.comment,
+          fullWidth: true,
+        ),
+        if (fb.desiredFeature != null && fb.desiredFeature!.isNotEmpty)
+          AdminDetailField(
+            label: 'Requested App Upgrade',
+            value: fb.desiredFeature!,
+            valueColor: BrandColors.violet,
+            fullWidth: true,
+          ),
+        if (fb.adminReply != null && fb.adminReply!.isNotEmpty)
+          AdminDetailField(
+            label: 'Current Admin Reply (${fb.repliedBy ?? 'Admin'})',
+            value: fb.adminReply!,
+            valueColor: BrandColors.emerald,
+            fullWidth: true,
+          ),
+      ],
+      actions: [
+        AdminModalAction(
+          label: 'Reply & Update Status',
+          icon: Icons.reply_rounded,
+          tone: AdminModalActionTone.primary,
+          onPressed: () async {
+            await _openFeedbackReplyDialog(fb);
+          },
+        ),
+        if (fb.status != 'planned')
+          AdminModalAction(
+            label: 'Mark Planned',
+            icon: Icons.event_available_rounded,
+            tone: AdminModalActionTone.warning,
+            onPressed: () async {
+              await widget.api.adminReplyFeedback(fb.id, status: 'planned');
+              await _refreshAll();
+              _snack('Marked upgrade request as PLANNED.');
+            },
+          ),
+        if (fb.status != 'resolved')
+          AdminModalAction(
+            label: 'Mark Resolved',
+            icon: Icons.check_circle_rounded,
+            tone: AdminModalActionTone.success,
+            onPressed: () async {
+              await widget.api.adminReplyFeedback(fb.id, status: 'resolved');
+              await _refreshAll();
+              _snack('Marked feedback as RESOLVED.');
+            },
+          ),
+      ],
+    );
+  }
+
+  Future<void> _openFeedbackReplyDialog(UserFeedbackModel fb) async {
+    final replyCtrl = TextEditingController(text: fb.adminReply ?? '');
+    String status = fb.status == 'open' ? 'reviewing' : fb.status;
+    try {
+      final saved = await showModernCrudModal<bool>(
+        context,
+        title: 'Reply to ${fb.userName}',
+        subtitle: fb.subject,
+        icon: Icons.reply_rounded,
+        accentColor: BrandColors.violet,
+        primaryLabel: 'Send Reply',
+        primaryIcon: Icons.send_rounded,
+        onPrimary: (setModalState) async {
+          await widget.api.adminReplyFeedback(
+            fb.id,
+            status: status,
+            adminReply: replyCtrl.text.trim(),
+          );
+          return true;
+        },
+        bodyBuilder: (ctx, setModalState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: status,
+              decoration: const InputDecoration(labelText: 'Feedback Status'),
+              items: const [
+                DropdownMenuItem(value: 'open', child: Text('Open')),
+                DropdownMenuItem(value: 'reviewing', child: Text('Reviewing')),
+                DropdownMenuItem(
+                  value: 'planned',
+                  child: Text('Planned for Next App Upgrade'),
+                ),
+                DropdownMenuItem(
+                  value: 'implemented',
+                  child: Text('Implemented in Update'),
+                ),
+                DropdownMenuItem(value: 'resolved', child: Text('Resolved')),
+              ],
+              onChanged: (v) {
+                if (v != null) setModalState(() => status = v);
+              },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: replyCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Official Support Reply (sent directly to user)',
+                alignLabelWithHint: true,
+              ),
+            ),
+          ],
+        ),
+      );
+      if (saved == true) {
+        await _refreshAll();
+        _snack('Reply sent to ${fb.userName}!');
+      }
+    } finally {
+      replyCtrl.dispose();
+    }
+  }
 
   void _openLiveTxModal(LiveTransactionSnapshot tx) {
     showAdminRecordModal(

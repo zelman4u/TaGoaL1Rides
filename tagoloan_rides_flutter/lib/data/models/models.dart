@@ -1465,6 +1465,132 @@ class AppReleaseInfo {
 }
 
 @immutable
+class UserFeedbackModel {
+  const UserFeedbackModel({
+    required this.id,
+    required this.userId,
+    required this.userName,
+    required this.userEmail,
+    required this.userPhone,
+    required this.userRole,
+    required this.category,
+    required this.rating,
+    required this.subject,
+    required this.comment,
+    required this.priority,
+    required this.status,
+    required this.createdAt,
+    required this.updatedAt,
+    this.desiredFeature,
+    this.adminReply,
+    this.repliedBy,
+    this.repliedAt,
+    this.appVersion,
+  });
+
+  final String id;
+  final String userId;
+  final String userName;
+  final String userEmail;
+  final String userPhone;
+  final String userRole; // 'passenger' | 'rider'
+  final String category; // 'app_upgrade' | 'customer_service' | 'bug_report' | 'service_feedback' | 'safety'
+  final int rating;
+  final String subject;
+  final String comment;
+  final String? desiredFeature;
+  final String priority; // 'low' | 'normal' | 'high'
+  final String status; // 'open' | 'reviewing' | 'planned' | 'implemented' | 'resolved'
+  final String? adminReply;
+  final String? repliedBy;
+  final String? repliedAt;
+  final String? appVersion;
+  final String createdAt;
+  final String updatedAt;
+
+  String get categoryLabel {
+    switch (category) {
+      case 'app_upgrade':
+        return 'App Upgrade';
+      case 'customer_service':
+        return 'Customer Service';
+      case 'bug_report':
+        return 'Bug Report';
+      case 'service_feedback':
+        return 'Service Feedback';
+      case 'safety':
+        return 'Safety';
+      default:
+        return category;
+    }
+  }
+
+  factory UserFeedbackModel.fromJson(Map<String, dynamic> json) {
+    return UserFeedbackModel(
+      id: _toString(json['id']),
+      userId: _toString(json['userId']),
+      userName: _toString(json['userName']),
+      userEmail: _toString(json['userEmail']),
+      userPhone: _toString(json['userPhone']),
+      userRole: _toString(json['userRole'], 'passenger'),
+      category: _toString(json['category'], 'app_upgrade'),
+      rating: _toInt(json['rating'], 5),
+      subject: _toString(json['subject']),
+      comment: _toString(json['comment']),
+      desiredFeature: json['desiredFeature']?.toString(),
+      priority: _toString(json['priority'], 'normal'),
+      status: _toString(json['status'], 'open'),
+      adminReply: json['adminReply']?.toString(),
+      repliedBy: json['repliedBy']?.toString(),
+      repliedAt: json['repliedAt']?.toString(),
+      appVersion: json['appVersion']?.toString(),
+      createdAt: _toString(json['createdAt']),
+      updatedAt: _toString(json['updatedAt']),
+    );
+  }
+}
+
+@immutable
+class AdminFeedbackOverview {
+  const AdminFeedbackOverview({
+    required this.feedback,
+    required this.total,
+    required this.openCount,
+    required this.upgradeRequestsCount,
+    required this.customerServiceCount,
+    required this.avgRating,
+    required this.passengerCount,
+    required this.riderCount,
+  });
+
+  final List<UserFeedbackModel> feedback;
+  final int total;
+  final int openCount;
+  final int upgradeRequestsCount;
+  final int customerServiceCount;
+  final double avgRating;
+  final int passengerCount;
+  final int riderCount;
+
+  factory AdminFeedbackOverview.fromJson(Map<String, dynamic> json) {
+    final summary = (json['summary'] as Map<String, dynamic>?) ?? const {};
+    return AdminFeedbackOverview(
+      feedback: (json['feedback'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(UserFeedbackModel.fromJson)
+          .toList(),
+      total: _toInt(summary['total']),
+      openCount: _toInt(summary['openCount']),
+      upgradeRequestsCount: _toInt(summary['upgradeRequestsCount']),
+      customerServiceCount: _toInt(summary['customerServiceCount']),
+      avgRating: _toDouble(summary['avgRating']),
+      passengerCount: _toInt(summary['passengerCount']),
+      riderCount: _toInt(summary['riderCount']),
+    );
+  }
+}
+
+@immutable
 class BootstrapConfig {
   const BootstrapConfig({
     required this.categories,

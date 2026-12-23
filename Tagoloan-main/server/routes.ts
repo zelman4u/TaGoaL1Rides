@@ -1786,6 +1786,229 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
     res.json({ tickets });
   });
 
+  // ==================== IN-APP CUSTOMER SERVICE, COMMENTS & APP UPGRADE DATA GATHERING ====================
+  // Strictly authenticated Passenger/Rider accounts only (never exposed outside a created & signed-in account)
+
+  const VALID_FEEDBACK_CATEGORIES = new Set([
+    'app_upgrade',
+    'customer_service',
+    'bug_report',
+    'service_feedback',
+    'safety',
+  ]);
+  const VALID_FEEDBACK_PRIORITIES = new Set(['low', 'normal', 'high']);
+  const VALID_FEEDBACK_STATUSES = new Set([
+    'open',
+    'reviewing',
+    'planned',
+    'implemented',
+    'resolved',
+  ]);
+
+  router.post(
+    '/feedback',
+    requireAuth,
+    requireRole(['passenger', 'rider']),
+    (req: AuthedRequest, res) => {
+      const user = store.findUserById(req.auth!.userId);
+      if (!user) {
+        res.status(401).json({ error: 'Account not found.' });
+        return;
+      }
+      const {
+        category = 'app_upgrade',
+        rating = 5,
+        subject,
+        comment,
+        desiredFeature,
+        priority = 'normal',
+        appVersion,
+      } = req.body ?? {};
+
+      if (typeof subject !== 'string' || subject.trim().length < 3) {
+        res.status(400).json({ error: 'Please provide a brief subject (at least 3 characters).' });
+        return;
+      }
+      if (typeof comment !== 'string' || comment.trim().length < 5) {
+        res.status(400).json({ error: 'Please share your comment or upgrade suggestion (at least 5 characters).' });
+        return;
+      }
+      const safeCategory = VALID_FEEDBACK_CATEGORIES.has(String(category))
+        ? (String(category) as
+            | 'app_upgrade'
+            | 'customer_service'
+            | 'bug_report'
+            | 'service_feedback'
+            | 'safety')
+        : 'app_upgrade';
+      const safePriority = VALID_FEEDBACK_PRIORITIES.has(String(priority))
+        ? (String(priority) as 'low' | 'normal' | 'high')
+        : 'normal';
+      const parsedRating = Math.max(1, Math.min(5, Math.round(Number(rating) || 5)));
+      const now = new Date().toISOString();
+
+      const record = {
+        id: store.createId('fbk'),
+        userId: user.id,
+        userName: user.fullName,
+        userEmail: user.email,
+        userPhone: user.phone,
+        userRole: user.role as 'passenger' | 'rider',
+        category: safeCategory,
+        rating: parsedRating,
+        subject: subject.trim().slice(0, 140),
+        comment: comment.trim().slice(0, 2000),
+        desiredFeature:
+          typeof desiredFeature === 'string' && desiredFeature.trim()
+            ? desiredFeature.trim().slice(0, 500)
+            : undefined,
+        priority: safePriority,
+        status: 'open' as const,
+        appVersion:
+          typeof appVersion === 'string' && appVersion.trim()
+            ? appVersion.trim().slice(0, 40)
+            : store.getState().appRelease.latestVersion,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      store.getState().userFeedback.unshift(record);
+      store.addAuditLog({
+        actorId: user.id,
+        actorName: user.fullName,
+        actorRole: user.role,
+        action: 'USER_FEEDBACK_SUBMITTED',
+        targetType: 'feedback',
+        targetId: record.id,
+        details: `[${safeCategory}] (${parsedRating}/5★) ${record.subject}`,
+      });
+      store.save();
+
+      hub.sendToRole('admin', 'feedback:created', record);
+      res.status(201).json({ feedback: record });
+    },
+  );
+
+  router.get(
+    '/feedback/my',
+    requireAuth,
+    requireRole(['passenger', 'rider']),
+    (req: AuthedRequest, res) => {
+      const items = store
+        .getState()
+        .userFeedback.filter((f) => f.userId === req.auth!.userId);
+      res.json({ feedback: items });
+    },
+  );
+
+  router.get(
+    '/admin/feedback',
+    requireAuth,
+    requireRole(['admin']),
+    (req: AuthedRequest, res) => {
+      const all = store.getState().userFeedback;
+      const roleFilter = typeof req.query.role === 'string' ? req.query.role : '';
+      const categoryFilter = typeof req.query.category === 'string' ? req.query.category : '';
+      const statusFilter = typeof req.query.status === 'string' ? req.query.status : '';
+
+      const filtered = all.filter((f) => {
+        if (roleFilter && roleFilter !== 'all' && f.userRole !== roleFilter) return false;
+        if (categoryFilter && categoryFilter !== 'all' && f.category !== categoryFilter) return false;
+        if (statusFilter && statusFilter !== 'all' && f.status !== statusFilter) return false;
+        return true;
+      });
+
+      const byCategory: Record<string, number> = {
+        app_upgrade: 0,
+        customer_service: 0,
+        bug_report: 0,
+        service_feedback: 0,
+        safety: 0,
+      };
+      let ratingSum = 0;
+      let openCount = 0;
+      let passengerCount = 0;
+      let riderCount = 0;
+
+      for (const f of all) {
+        byCategory[f.category] = (byCategory[f.category] ?? 0) + 1;
+        ratingSum += f.rating;
+        if (f.status === 'open' || f.status === 'reviewing') openCount++;
+        if (f.userRole === 'passenger') passengerCount++;
+        if (f.userRole === 'rider') riderCount++;
+      }
+
+      res.json({
+        feedback: filtered,
+        summary: {
+          total: all.length,
+          openCount,
+          upgradeRequestsCount: byCategory.app_upgrade,
+          customerServiceCount: byCategory.customer_service,
+          avgRating: all.length > 0 ? Number((ratingSum / all.length).toFixed(2)) : 0,
+          passengerCount,
+          riderCount,
+          byCategory,
+        },
+      });
+    },
+  );
+
+  router.patch(
+    '/admin/feedback/:id',
+    requireAuth,
+    requireRole(['admin']),
+    (req: AuthedRequest, res) => {
+      const state = store.getState();
+      const item = state.userFeedback.find((f) => f.id === req.params.id);
+      if (!item) {
+        res.status(404).json({ error: 'Feedback record not found.' });
+        return;
+      }
+      const admin = store.findUserById(req.auth!.userId)!;
+      const { status, adminReply } = req.body ?? {};
+      const now = new Date().toISOString();
+
+      if (typeof status === 'string' && VALID_FEEDBACK_STATUSES.has(status)) {
+        item.status = status as
+          | 'open'
+          | 'reviewing'
+          | 'planned'
+          | 'implemented'
+          | 'resolved';
+      }
+      if (typeof adminReply === 'string' && adminReply.trim()) {
+        item.adminReply = adminReply.trim().slice(0, 2000);
+        item.repliedBy = admin.fullName;
+        item.repliedAt = now;
+      }
+      item.updatedAt = now;
+
+      store.addNotification({
+        userId: item.userId,
+        title: `Customer Service Update: ${item.subject}`,
+        message: item.adminReply
+          ? `Admin replied (${item.status.toUpperCase()}): ${item.adminReply}`
+          : `Your feedback status is now ${item.status.toUpperCase()}. Thank you for helping upgrade Tagoloan Rides!`,
+        kind: 'system',
+      });
+      store.addAuditLog({
+        actorId: admin.id,
+        actorName: admin.fullName,
+        actorRole: 'admin',
+        action: 'USER_FEEDBACK_UPDATED',
+        targetType: 'feedback',
+        targetId: item.id,
+        details: `Updated feedback from ${item.userName} to ${item.status}${item.adminReply ? ' with reply' : ''}`,
+      });
+      store.save();
+
+      hub.sendToUser(item.userId, 'feedback:updated', item);
+      hub.sendToRole('admin', 'feedback:updated', item);
+      res.json({ feedback: item });
+    },
+  );
+
   // ==================== RIDER / DRIVER PORTAL ROUTES ====================
 
   router.post(

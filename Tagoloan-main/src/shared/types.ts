@@ -1149,3 +1149,41 @@ export interface AppReleaseConfig {
   updatedBy?: string;
   updatedAt: string;
 }
+
+export type UserFeedbackCategory =
+  | 'app_upgrade'
+  | 'customer_service'
+  | 'bug_report'
+  | 'service_feedback'
+  | 'safety';
+
+export type UserFeedbackStatus =
+  | 'open'
+  | 'reviewing'
+  | 'planned'
+  | 'implemented'
+  | 'resolved';
+
+export type UserFeedbackPriority = 'low' | 'normal' | 'high';
+
+export interface UserFeedbackRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userPhone: string;
+  userRole: 'passenger' | 'rider';
+  category: UserFeedbackCategory;
+  rating: number;
+  subject: string;
+  comment: string;
+  desiredFeature?: string;
+  priority: UserFeedbackPriority;
+  status: UserFeedbackStatus;
+  adminReply?: string;
+  repliedBy?: string;
+  repliedAt?: string;
+  appVersion?: string;
+  createdAt: string;
+  updatedAt: string;
+}

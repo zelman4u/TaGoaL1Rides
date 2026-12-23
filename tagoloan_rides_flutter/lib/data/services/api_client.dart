@@ -185,6 +185,81 @@ class ApiClient {
     );
   }
 
+  // ==================== IN-APP CUSTOMER SERVICE & APP UPGRADE FEEDBACK ====================
+
+  Future<UserFeedbackModel> submitUserFeedback({
+    required String category,
+    required int rating,
+    required String subject,
+    required String comment,
+    String? desiredFeature,
+    String priority = 'normal',
+    String? appVersion,
+  }) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/feedback',
+      body: {
+        'category': category,
+        'rating': rating,
+        'subject': subject,
+        'comment': comment,
+        if (desiredFeature != null && desiredFeature.trim().isNotEmpty)
+          'desiredFeature': desiredFeature.trim(),
+        'priority': priority,
+        if (appVersion != null && appVersion.isNotEmpty)
+          'appVersion': appVersion,
+      },
+    );
+    return UserFeedbackModel.fromJson(
+      (data['feedback'] as Map<String, dynamic>?) ?? const {},
+    );
+  }
+
+  Future<List<UserFeedbackModel>> getMyFeedback() async {
+    final data = await _requestJson('GET', '/api/feedback/my');
+    return (data['feedback'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(UserFeedbackModel.fromJson)
+        .toList();
+  }
+
+  Future<AdminFeedbackOverview> adminGetFeedback({
+    String role = 'all',
+    String category = 'all',
+    String status = 'all',
+  }) async {
+    final data = await _requestJson(
+      'GET',
+      '/api/admin/feedback',
+      query: {
+        if (role != 'all') 'role': role,
+        if (category != 'all') 'category': category,
+        if (status != 'all') 'status': status,
+      },
+    );
+    return AdminFeedbackOverview.fromJson(data);
+  }
+
+  Future<UserFeedbackModel> adminReplyFeedback(
+    String id, {
+    String? status,
+    String? adminReply,
+  }) async {
+    final data = await _requestJson(
+      'PATCH',
+      '/api/admin/feedback/$id',
+      body: {
+        if (status != null && status.isNotEmpty) 'status': status,
+        if (adminReply != null && adminReply.trim().isNotEmpty)
+          'adminReply': adminReply.trim(),
+      },
+    );
+    return UserFeedbackModel.fromJson(
+      (data['feedback'] as Map<String, dynamic>?) ?? const {},
+    );
+  }
+
   // ==================== AUTH ====================
 
   Future<AuthStatusResponse> authStatus() async {
