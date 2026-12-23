@@ -1,11 +1,40 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import type { PublicUser, User, UserRole } from '../src/shared/types';
 
-const RUNTIME_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+function loadOrCreatePersistentSecret(): string {
+  const fromEnv = process.env.SESSION_SECRET?.trim();
+  if (fromEnv && fromEnv.length >= 16) {
+    return fromEnv;
+  }
+  try {
+    const dataDir =
+      process.env.RAILWAY_VOLUME_MOUNT_PATH?.trim() ||
+      process.env.DATA_DIR?.trim() ||
+      path.resolve(process.cwd(), 'data');
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const keyPath = path.join(dataDir, 'session-secret.key');
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(keyPath, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+export function getRuntimeSecret(): string {
+  return RUNTIME_SECRET;
+}
+
+const RUNTIME_SECRET = loadOrCreatePersistentSecret();
 
 export interface TokenPayload {
   sub: string;

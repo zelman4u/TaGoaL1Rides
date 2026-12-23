@@ -33,16 +33,38 @@ class AuthRepository {
     final token = await ServerConfig.loadToken();
     if (token == null || token.isEmpty) return null;
     _api.setToken(token);
-    try {
-      final restored = await _api.me();
-      await ServerConfig.saveUserRole(restored.user.role);
-      _realtime.connect(baseUrl: _api.baseUrl, token: restored.token);
-      return restored;
-    } catch (_) {
-      _api.setToken(null);
-      await ServerConfig.saveToken(null);
-      return null;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final restored = await _api.me();
+        _api.setToken(restored.token);
+        await ServerConfig.saveToken(restored.token);
+        await ServerConfig.saveUserRole(restored.user.role);
+        if (restored.user.role == 'admin' && restored.user.email.isNotEmpty) {
+          await ServerConfig.saveLastAdminEmail(restored.user.email);
+        }
+        _realtime.connect(baseUrl: _api.baseUrl, token: restored.token);
+        return restored;
+      } on ApiException catch (e) {
+        // Only clear the stored session if the server explicitly rejected the token
+        if (e.statusCode == 401 || e.statusCode == 403) {
+          _api.setToken(null);
+          await ServerConfig.saveToken(null);
+          return null;
+        }
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        return null;
+      } catch (_) {
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        return null;
+      }
     }
+    return null;
   }
 
   Future<void> persistSession(AuthSession session) async {

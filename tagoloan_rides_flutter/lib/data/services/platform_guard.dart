@@ -16,13 +16,17 @@ class PlatformGuard {
 
   static AppPortalMode resolveMode(PlatformScope scope) {
     switch (scope) {
-      case PlatformScope.auto:
-      case PlatformScope.unified:
-        return AppPortalMode.unified;
       case PlatformScope.mobile:
         return AppPortalMode.mobile;
       case PlatformScope.admin:
         return AppPortalMode.admin;
+      case PlatformScope.unified:
+        return AppPortalMode.unified;
+      case PlatformScope.auto:
+        const envScope = String.fromEnvironment('PLATFORM_SCOPE');
+        if (envScope == 'admin') return AppPortalMode.admin;
+        if (envScope == 'mobile') return AppPortalMode.mobile;
+        return AppPortalMode.unified;
     }
   }
 
@@ -43,7 +47,7 @@ class PlatformGuard {
     }
     if (mode == AppPortalMode.admin &&
         (role == 'passenger' || role == 'rider')) {
-      return 'Passenger and rider accounts are available on the Tagoloan Ride Mobile App.';
+      return 'Access denied: This is a ${role == 'rider' ? 'Rider' : 'Passenger'} account, not an Administrator account. Sign in with your Administrator credentials, or use the mobile app for Passenger/Rider accounts.';
     }
     return 'This account is not enabled for this app build.';
   }

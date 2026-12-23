@@ -138,7 +138,9 @@ async function startServer() {
         setHeaders: (res, filePath) => {
           if (
             filePath.endsWith('index.html') ||
-            filePath.endsWith('flutter_bootstrap.js')
+            filePath.endsWith('flutter_bootstrap.js') ||
+            filePath.endsWith('main.dart.js') ||
+            filePath.endsWith('flutter_service_worker.js')
           ) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
           }

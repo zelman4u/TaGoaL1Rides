@@ -1273,6 +1273,21 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
           ),
         ] else if (_authStatus != null && !_authStatus!.hasAdmin) ...[
           SizedBox(height: isWide ? 16 : 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: BrandColors.amber.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: BrandColors.amber.withValues(alpha: 0.35),
+              ),
+            ),
+            child: const Text(
+              'No Administrator account is saved on this server yet. Create the single official Admin account below once — it will be saved permanently.',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 10),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(46),
