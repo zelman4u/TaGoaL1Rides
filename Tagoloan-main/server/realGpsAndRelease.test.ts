@@ -4,8 +4,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { createRiderApp } from '../server';
 import { setGcashOcrExtractorForTests } from './gcashVerifier';
+import { setPayMongoClientForTests } from './paymongo';
 import { METRO_LOCATIONS, RiderStore } from './store';
 
 function makeValidPngDataUrl(width = 720, height = 1280, seedByte = 0x42): string {
@@ -129,13 +131,13 @@ test('App Version & Admin Force Update API updates release config cleanly', asyn
   try {
     const ver = await api(srv.baseUrl, '/api/app-version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.data.latestVersion, '1.0.3');
-    assert.equal(ver.data.buildNumber, 4);
+    assert.equal(ver.data.latestVersion, '1.0.4');
+    assert.equal(ver.data.buildNumber, 5);
     assert.equal(ver.data.forceUpdate, true);
 
     const bootstrap = await api(srv.baseUrl, '/api/config/bootstrap');
     assert.equal(bootstrap.status, 200);
-    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.3');
+    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.4');
 
     // Bootstrap admin and publish v1.1.0 build 2
     const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
@@ -555,6 +557,161 @@ test('Strict Single-Admin Enforcement & Clean Logout Persistence: only 1 admin e
   } finally {
     if (prevPasscode === undefined) delete process.env.ADMIN_BOOTSTRAP_PASSCODE;
     else process.env.ADMIN_BOOTSTRAP_PASSCODE = prevPasscode;
+    srv.cleanup();
+  }
+});
+
+test('1-Tap PayMongo GCash Checkout (Mobile-Game Style): insufficient funds fails with ₱0 added, cancel credits ₱0, paid credits once idempotently, and HMAC webhook rejects forgery', async () => {
+  const srv = await startTestServer();
+  const prevWebhookSecret = process.env.PAYMONGO_WEBHOOK_SECRET;
+  try {
+    process.env.PAYMONGO_WEBHOOK_SECRET = 'whsk_test_tagoloan_secret_123';
+    const sessionStatuses = new Map<
+      string,
+      {
+        status: 'paid' | 'failed' | 'cancelled' | 'pending';
+        paidAmountPhp?: number;
+        gatewayPaymentId?: string;
+        failureCode?: string;
+        failureReason?: string;
+      }
+    >();
+
+    setPayMongoClientForTests({
+      getStatus: () => ({ configured: true, mode: 'live', webhookSecured: true }),
+      createGcashCheckout: async (input) => {
+        const sid = `cs_live_${input.paymentId}`;
+        sessionStatuses.set(sid, { status: 'pending' });
+        return {
+          checkoutSessionId: sid,
+          checkoutUrl: `https://checkout.paymongo.com/${sid}`,
+          mode: 'live',
+        };
+      },
+      retrieveCheckoutSession: async (sid) =>
+        sessionStatuses.get(sid) ?? { status: 'pending' },
+    });
+
+    const pasLogin = await api(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: 'muhammad@rider.app', password: 'Passenger123!' }),
+    });
+    assert.equal(pasLogin.status, 200);
+    const pasToken = pasLogin.data.token;
+    const startBal = pasLogin.data.passengerProfile.walletBalance;
+
+    // 1. Low GCash Balance -> returns Failed (Insufficient GCash funds) and credits ₱0!
+    const lowStart = await api(srv.baseUrl, '/api/wallet/gcash-checkout', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({ amount: 500 }),
+    });
+    assert.equal(lowStart.status, 201);
+    assert.ok(lowStart.data.checkoutUrl.startsWith('https://checkout.paymongo.com/'));
+    sessionStatuses.set(lowStart.data.checkoutSessionId, {
+      status: 'failed',
+      failureCode: 'insufficient_funds',
+      failureReason: 'GCash payment failed: Insufficient GCash funds.',
+    });
+    const lowVerify = await api(
+      srv.baseUrl,
+      `/api/wallet/topup/${lowStart.data.payment.id}/verify`,
+      { token: pasToken },
+    );
+    assert.equal(lowVerify.status, 200);
+    assert.equal(lowVerify.data.status, 'failed');
+    assert.equal(lowVerify.data.credited, false);
+    assert.ok(String(lowVerify.data.failureReason).toLowerCase().includes('insufficient'));
+    assert.equal(lowVerify.data.walletBalance, startBal);
+
+    // 2. Cancelled in GCash -> returns Cancelled and credits ₱0!
+    const cancelStart = await api(srv.baseUrl, '/api/wallet/gcash-checkout', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({ amount: 100 }),
+    });
+    assert.equal(cancelStart.status, 201);
+    const cancelPage = await fetch(
+      `${srv.baseUrl}/api/payments/paymongo/cancel?paymentId=${encodeURIComponent(cancelStart.data.payment.id)}`,
+    );
+    assert.equal(cancelPage.status, 200);
+    const cancelVerify = await api(
+      srv.baseUrl,
+      `/api/wallet/topup/${cancelStart.data.payment.id}/verify`,
+      { token: pasToken },
+    );
+    assert.equal(cancelVerify.data.status, 'cancelled');
+    assert.equal(cancelVerify.data.credited, false);
+    assert.equal(cancelVerify.data.walletBalance, startBal);
+
+    // 3. Enough GCash Funds -> Guaranteed real transaction credited ONCE (idempotent!)
+    const okStart = await api(srv.baseUrl, '/api/wallet/gcash-checkout', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({ amount: 250 }),
+    });
+    assert.equal(okStart.status, 201);
+    sessionStatuses.set(okStart.data.checkoutSessionId, {
+      status: 'paid',
+      paidAmountPhp: 250,
+      gatewayPaymentId: 'pay_live_gcash_999',
+    });
+
+    // 3a. Forged webhook with bad HMAC signature MUST be rejected (401)!
+    const webhookBody = JSON.stringify({
+      data: {
+        attributes: {
+          type: 'checkout_session.payment.paid',
+          data: {
+            id: okStart.data.checkoutSessionId,
+            attributes: {
+              metadata: { paymentId: okStart.data.payment.id },
+              payments: [{ id: 'pay_live_gcash_999', attributes: { amount: 25000, status: 'paid' } }],
+            },
+          },
+        },
+      },
+    });
+    const forged = await fetch(`${srv.baseUrl}/api/webhooks/paymongo`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Paymongo-Signature': 't=1700000000,li=0000000000000000000000000000000000000000000000000000000000000000',
+      },
+      body: webhookBody,
+    });
+    assert.equal(forged.status, 401);
+
+    // 3b. Valid HMAC-signed PayMongo webhook credits exact ₱250.00!
+    const ts = '1700000000';
+    const validSig = crypto
+      .createHmac('sha256', process.env.PAYMONGO_WEBHOOK_SECRET)
+      .update(`${ts}.${webhookBody}`)
+      .digest('hex');
+    const legitWebhook = await fetch(`${srv.baseUrl}/api/webhooks/paymongo`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Paymongo-Signature': `t=${ts},li=${validSig}`,
+      },
+      body: webhookBody,
+    });
+    assert.equal(legitWebhook.status, 200);
+
+    // 3c. Subsequent app-resume verify sees paid & DOES NOT double-credit!
+    const verifyAfter = await api(
+      srv.baseUrl,
+      `/api/wallet/topup/${okStart.data.payment.id}/verify`,
+      { token: pasToken },
+    );
+    assert.equal(verifyAfter.status, 200);
+    assert.equal(verifyAfter.data.status, 'paid');
+    assert.equal(verifyAfter.data.credited, true);
+    assert.equal(verifyAfter.data.walletBalance, startBal + 250);
+  } finally {
+    setPayMongoClientForTests(null);
+    if (prevWebhookSecret === undefined) delete process.env.PAYMONGO_WEBHOOK_SECRET;
+    else process.env.PAYMONGO_WEBHOOK_SECRET = prevWebhookSecret;
     srv.cleanup();
   }
 });

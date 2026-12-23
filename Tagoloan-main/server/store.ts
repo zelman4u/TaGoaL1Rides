@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.3',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.3',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 4) || 4),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 4) || 4),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.4',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.4',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 5) || 5),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 5) || 5),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'v1.0.3: Real-money GCash Wallet Top-Up with receipt & reference verification, instant real-time balance confirmation, and aligned mobile E-Wallet UI.',
+      'v1.0.4: 1-Tap GCash Checkout (mobile-game style) with instant real-balance verification, automatic failure alerts on low GCash funds, and zero receipt uploads.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',

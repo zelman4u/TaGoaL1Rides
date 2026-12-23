@@ -24,7 +24,7 @@ const RESOURCES = {"assets/AssetManifest.bin": "9665d3a3aeaef3229b014f4c4be12c23
 "assets/assets/images/vehicle_porsche_blue_1796355008487.jpg": "d1eb2989fc9204f176800eaab151ff5d",
 "assets/assets/images/vehicle_sedan_silver_1796355007179.jpg": "74506a78988e51092477949c82baa791",
 "assets/FontManifest.json": "43f97447c5ee8125b0c9aba804e7f602",
-"assets/fonts/MaterialIcons-Regular.otf": "8cb6ecf3192d773984eb6a8074b33e99",
+"assets/fonts/MaterialIcons-Regular.otf": "17add4c4087be42ea131b1c689e44a91",
 "assets/NOTICES": "b2dcbb4466759f45d6ba51985490f460",
 "assets/packages/cupertino_icons/assets/CupertinoIcons.ttf": "33b7d9392238c04c131b6ce224e13711",
 "assets/packages/flutter_map/lib/assets/flutter_map_logo.png": "208d63cc917af9713fc9572bd5c09362",
@@ -35,7 +35,7 @@ const RESOURCES = {"assets/AssetManifest.bin": "9665d3a3aeaef3229b014f4c4be12c23
 "assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w400.ttf": "5b0c848e89c8e323891ee79fa4d4f202",
 "assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w500.ttf": "c3566aed4d20c2190ab25f74fa7640b6",
 "assets/packages/lucide_icons_flutter/assets/build_font/LucideVariable-w600.ttf": "6408319148d94a39ef6faf45ac3feaf6",
-"assets/packages/lucide_icons_flutter/assets/lucide.ttf": "5605c1f1814421ff3c621a2371fdda97",
+"assets/packages/lucide_icons_flutter/assets/lucide.ttf": "a91d86ad81a2f084594ae7c72679b1ff",
 "assets/packages/shadcn_ui/fonts/Geist-Black.otf": "cf003c4f85b590cf60bec1e111ebaaf5",
 "assets/packages/shadcn_ui/fonts/Geist-Bold.otf": "d3e1d3dc690224fd330969af598a9c31",
 "assets/packages/shadcn_ui/fonts/Geist-Light.otf": "21f434e8c2b53240a0c459b9d119f22f",
@@ -69,16 +69,16 @@ const RESOURCES = {"assets/AssetManifest.bin": "9665d3a3aeaef3229b014f4c4be12c23
 "canvaskit/skwasm_heavy.wasm": "8034ad26ba2485dab2fd49bdd786837b",
 "favicon.png": "5dcef449791fa27946b3d35ad8803796",
 "flutter.js": "888483df48293866f9f41d3d9274a779",
-"flutter_bootstrap.js": "f7584acb1b5e610c121f5f534b8ee731",
+"flutter_bootstrap.js": "f3b669b37abf42bc34dae23e219389b5",
 "icons/Icon-192.png": "ac9a721a12bbc803b44f645561ecb1e1",
 "icons/Icon-512.png": "96e752610906ba2a93c65f8abe1645f1",
 "icons/Icon-maskable-192.png": "c457ef57daa1d16f64b27b786ec2ea3c",
 "icons/Icon-maskable-512.png": "301a7604d45b3e739efc881eb04896ea",
 "index.html": "211987ccc25b55c3e7a50d8b15596558",
 "/": "211987ccc25b55c3e7a50d8b15596558",
-"main.dart.js": "e00ec6203e1a7c8372c06067c19ea5a0",
+"main.dart.js": "54e3cb1301ab692e52768f291c565f8c",
 "manifest.json": "eff65f01b77c8d23de10f2eccaf9fdf6",
-"version.json": "c01e8cd22e0dcf58611d9edb23da3474"};
+"version.json": "17f68e4a547f7452468aa8b038a7a011"};
 // The application shell files that are downloaded before a service worker can
 // start.
 const CORE = ["main.dart.js",

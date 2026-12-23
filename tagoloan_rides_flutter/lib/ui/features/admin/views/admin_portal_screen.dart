@@ -3165,7 +3165,89 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
         ),
         const SizedBox(height: 16),
         AdminSurfacePanel(
-          title: 'Official GCash Receiving Account (0% Fee Direct Top-Up)',
+          title: '1-Tap GCash Checkout Gateway (PayMongo · Mobile-Game Style)',
+          subtitle:
+              'Opens GCash directly with real-time low-balance detection & instant guaranteed credit — configure PAYMONGO_SECRET_KEY in Railway Variables',
+          icon: Icons.bolt_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color:
+                      (widget.config.gcashGateway?.configured == true
+                              ? BrandColors.emerald
+                              : BrandColors.amber)
+                          .withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color:
+                        (widget.config.gcashGateway?.configured == true
+                                ? BrandColors.emerald
+                                : BrandColors.amber)
+                            .withValues(alpha: 0.32),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      widget.config.gcashGateway?.configured == true
+                          ? Icons.verified_rounded
+                          : Icons.settings_ethernet_rounded,
+                      color: widget.config.gcashGateway?.configured == true
+                          ? BrandColors.emerald
+                          : BrandColors.amber,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.config.gcashGateway?.isLive == true
+                                ? 'LIVE REAL-MONEY GCASH CHECKOUT ACTIVE'
+                                : (widget.config.gcashGateway?.isTest == true
+                                      ? 'PAYMONGO SANDBOX (TEST MODE) ACTIVE'
+                                      : 'NOT CONNECTED YET — ADD PAYMONGO_SECRET_KEY IN RAILWAY'),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                              color:
+                                  widget.config.gcashGateway?.configured == true
+                                  ? BrandColors.emerald
+                                  : BrandColors.amber,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Webhook Endpoint: ${widget.api.baseUrl}/api/webhooks/paymongo',
+                            style: AppTheme.monoStyle(fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(
+                            text: '${widget.api.baseUrl}/api/webhooks/paymongo',
+                          ),
+                        );
+                        _snack('Copied PayMongo Webhook URL!');
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: const Text('Copy Webhook'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        AdminSurfacePanel(
+          title: 'Official GCash Receiving Account (Backup Reference)',
           subtitle:
               'Displayed inside the Passenger E-Wallet so passengers send real money directly to your GCash',
           icon: Icons.qr_code_2_rounded,

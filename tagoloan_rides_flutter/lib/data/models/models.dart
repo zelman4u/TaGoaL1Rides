@@ -1040,6 +1040,8 @@ class PaymentRecord {
     this.gcashReferenceNumber,
     this.gcashSenderName,
     this.gcashSenderNumber,
+    this.checkoutUrl,
+    this.failureCode,
     this.proofImageUrl,
     this.verificationMethod,
     this.verificationSummary,
@@ -1061,6 +1063,8 @@ class PaymentRecord {
   final String? gcashReferenceNumber;
   final String? gcashSenderName;
   final String? gcashSenderNumber;
+  final String? checkoutUrl;
+  final String? failureCode;
   final String? proofImageUrl;
   final String? verificationMethod;
   final String? verificationSummary;
@@ -1085,6 +1089,8 @@ class PaymentRecord {
       gcashReferenceNumber: json['gcashReferenceNumber']?.toString(),
       gcashSenderName: json['gcashSenderName']?.toString(),
       gcashSenderNumber: json['gcashSenderNumber']?.toString(),
+      checkoutUrl: json['checkoutUrl']?.toString(),
+      failureCode: json['failureCode']?.toString(),
       proofImageUrl: json['proofImageUrl']?.toString(),
       verificationMethod: json['verificationMethod']?.toString(),
       verificationSummary: json['verificationSummary']?.toString(),
@@ -1662,6 +1668,30 @@ class AdminFeedbackOverview {
 }
 
 @immutable
+@immutable
+class GcashGatewayStatus {
+  const GcashGatewayStatus({
+    required this.configured,
+    required this.mode,
+    required this.webhookSecured,
+  });
+
+  final bool configured;
+  final String mode; // 'live' | 'test' | 'unconfigured'
+  final bool webhookSecured;
+
+  bool get isLive => configured && mode == 'live';
+  bool get isTest => configured && mode == 'test';
+
+  factory GcashGatewayStatus.fromJson(Map<String, dynamic> json) {
+    return GcashGatewayStatus(
+      configured: _toBool(json['configured']),
+      mode: _toString(json['mode'], 'unconfigured'),
+      webhookSecured: _toBool(json['webhookSecured']),
+    );
+  }
+}
+
 class BootstrapConfig {
   const BootstrapConfig({
     required this.categories,
@@ -1669,6 +1699,7 @@ class BootstrapConfig {
     required this.locations,
     required this.settings,
     this.appRelease,
+    this.gcashGateway,
   });
 
   final List<RideCategory> categories;
@@ -1676,6 +1707,7 @@ class BootstrapConfig {
   final List<GeoPoint> locations;
   final SystemSettings settings;
   final AppReleaseInfo? appRelease;
+  final GcashGatewayStatus? gcashGateway;
 
   factory BootstrapConfig.fromJson(Map<String, dynamic> json) {
     return BootstrapConfig(
@@ -1695,6 +1727,11 @@ class BootstrapConfig {
       ),
       appRelease: json['appRelease'] is Map<String, dynamic>
           ? AppReleaseInfo.fromJson(json['appRelease'] as Map<String, dynamic>)
+          : null,
+      gcashGateway: json['gcashGateway'] is Map<String, dynamic>
+          ? GcashGatewayStatus.fromJson(
+              json['gcashGateway'] as Map<String, dynamic>,
+            )
           : null,
     );
   }

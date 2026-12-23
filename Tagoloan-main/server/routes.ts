@@ -32,6 +32,14 @@ import {
 } from './store';
 import { verifyGcashReceiptProof } from './gcashVerifier';
 import {
+  createGcashCheckoutSession,
+  getPayMongoStatus,
+  mapGcashFailureReason,
+  retrieveGcashCheckoutSession,
+  verifyPayMongoWebhookSignature,
+  type PayMongoSessionVerification,
+} from './paymongo';
+import {
   calculateCancellationFee,
   calculateFareBreakdown,
   canTransitionBookingStatus,
@@ -1247,6 +1255,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       farePolicies: state.farePolicies,
       announcements: rush.listAnnouncements('all', true),
       appRelease: state.appRelease,
+      gcashGateway: getPayMongoStatus(),
     });
   });
 
@@ -1860,6 +1869,607 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
       res.json({ booking: store.enrichBooking(booking) });
     },
   );
+
+  // ==================== 1-TAP PAYMONGO GCASH CHECKOUT (MOBILE-GAME STYLE) ====================
+
+  function resolvePublicOrigin(req: Request): string {
+    const envUrl = process.env.PUBLIC_APP_URL?.trim();
+    if (envUrl) return envUrl.replace(/\/+$/, '');
+    const proto =
+      (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ||
+      req.protocol ||
+      'https';
+    const host =
+      (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim() ||
+      req.get('host') ||
+      'tagoal1rides-production.up.railway.app';
+    return `${proto}://${host}`;
+  }
+
+  /**
+   * Atomically and idempotently applies a verified PayMongo GCash Checkout status
+   * to a PaymentRecord & Passenger E-Wallet. Guarantees each paid GCash transaction
+   * can NEVER be credited twice, and low-funds / failed / cancelled attempts credit ₱0.
+   */
+  function applyPayMongoVerification(
+    payment: PaymentRecord,
+    verification: PayMongoSessionVerification,
+  ) {
+    const state = store.getState();
+    const passenger = state.passengers.find((p) => p.userId === payment.userId);
+    const user = store.findUserById(payment.userId);
+    const now = new Date().toISOString();
+
+    if (payment.status === 'paid') {
+      return {
+        status: 'paid' as const,
+        credited: true,
+        alreadySettled: true,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+        message: `GCash payment of ₱${payment.amount.toFixed(2)} is already confirmed and credited.`,
+      };
+    }
+
+    if (verification.status === 'paid') {
+      const creditedAmount = roundCurrency(
+        verification.paidAmountPhp && verification.paidAmountPhp > 0
+          ? verification.paidAmountPhp
+          : payment.amount,
+      );
+      payment.status = 'paid';
+      payment.amount = creditedAmount;
+      payment.verifiedAmount = creditedAmount;
+      payment.gatewayReference =
+        verification.gatewayPaymentId ?? payment.gatewaySessionId ?? payment.receiptNumber;
+      payment.verificationMethod = 'paymongo_gcash';
+      payment.verifiedBy = 'GCash Direct (PayMongo)';
+      payment.verificationSummary = `Guaranteed real-time GCash payment confirmed (${payment.gatewayReference}).`;
+      payment.rejectionReason = undefined;
+      payment.failureCode = undefined;
+      payment.confirmedAt = now;
+
+      if (passenger) {
+        passenger.walletBalance = roundCurrency(
+          passenger.walletBalance + creditedAmount,
+        );
+      }
+
+      state.transactions.unshift({
+        id: store.createId('tx'),
+        paymentId: payment.id,
+        bookingId: null,
+        userId: payment.userId,
+        riderId: null,
+        direction: 'credit',
+        category: 'topup',
+        amount: creditedAmount,
+        description: `GCash Direct Top-Up (${payment.receiptNumber})`,
+        createdAt: now,
+      });
+
+      store.addNotification({
+        userId: payment.userId,
+        title: 'GCash Top-Up Successful!',
+        message: `Confirmed ₱${creditedAmount.toFixed(2)} via GCash. Your new wallet balance is ₱${(passenger?.walletBalance ?? 0).toFixed(2)}.`,
+        kind: 'payment',
+      });
+      store.addAuditLog({
+        actorId: payment.userId,
+        actorName: user?.fullName ?? payment.userId,
+        actorRole: 'passenger',
+        action: 'GCASH_CHECKOUT_PAID',
+        targetType: 'payment',
+        targetId: payment.id,
+        details: `Confirmed live GCash Checkout ₱${creditedAmount.toFixed(2)} (${payment.gatewayReference}) for ${user?.fullName ?? payment.userId}.`,
+      });
+      store.save();
+
+      const livePayload = {
+        userId: payment.userId,
+        decision: 'approved',
+        creditedAmount,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+      };
+      hub.sendToUser(payment.userId, 'wallet:updated', livePayload);
+      hub.sendToRole('admin', 'wallet:updated', livePayload);
+
+      return {
+        status: 'paid' as const,
+        credited: true,
+        alreadySettled: false,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+        message: `GCash payment successful! ₱${creditedAmount.toFixed(2)} has been added to your E-Wallet.`,
+      };
+    }
+
+    if (verification.status === 'failed') {
+      const reason =
+        verification.failureReason ||
+        mapGcashFailureReason(verification.failureCode);
+      const changed = payment.status !== 'failed';
+      payment.status = 'failed';
+      payment.failureCode = verification.failureCode || 'insufficient_funds';
+      payment.rejectionReason = reason;
+      payment.verificationMethod = 'paymongo_gcash';
+      payment.verifiedBy = 'GCash Direct (PayMongo)';
+      payment.verificationSummary = reason;
+      payment.confirmedAt = now;
+
+      if (changed) {
+        store.addNotification({
+          userId: payment.userId,
+          title: 'GCash Top-Up Failed',
+          message: reason,
+          kind: 'payment',
+        });
+        store.addAuditLog({
+          actorId: payment.userId,
+          actorName: user?.fullName ?? payment.userId,
+          actorRole: 'passenger',
+          action: 'GCASH_CHECKOUT_FAILED',
+          targetType: 'payment',
+          targetId: payment.id,
+          details: `GCash Checkout ₱${payment.amount.toFixed(2)} failed (${payment.failureCode}): ${reason}`,
+        });
+        store.save();
+
+        const failPayload = {
+          userId: payment.userId,
+          decision: 'failed',
+          failureCode: payment.failureCode,
+          rejectionReason: reason,
+          walletBalance: passenger?.walletBalance ?? 0,
+          payment,
+        };
+        hub.sendToUser(payment.userId, 'wallet:updated', failPayload);
+        hub.sendToRole('admin', 'wallet:updated', failPayload);
+      }
+
+      return {
+        status: 'failed' as const,
+        credited: false,
+        alreadySettled: !changed,
+        failureCode: payment.failureCode,
+        failureReason: reason,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+        message: reason,
+      };
+    }
+
+    if (verification.status === 'cancelled') {
+      const reason =
+        verification.failureReason ||
+        'GCash top-up was cancelled or not completed. No amount was added.';
+      const changed = payment.status !== 'cancelled';
+      payment.status = 'cancelled';
+      payment.failureCode = 'cancelled';
+      payment.rejectionReason = reason;
+      payment.confirmedAt = now;
+
+      if (changed) {
+        store.save();
+        const cancelPayload = {
+          userId: payment.userId,
+          decision: 'cancelled',
+          rejectionReason: reason,
+          walletBalance: passenger?.walletBalance ?? 0,
+          payment,
+        };
+        hub.sendToUser(payment.userId, 'wallet:updated', cancelPayload);
+      }
+
+      return {
+        status: 'cancelled' as const,
+        credited: false,
+        alreadySettled: !changed,
+        failureReason: reason,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+        message: reason,
+      };
+    }
+
+    return {
+      status: 'pending_gateway' as const,
+      credited: false,
+      alreadySettled: false,
+      walletBalance: passenger?.walletBalance ?? 0,
+      payment,
+      message: 'Waiting for you to confirm payment inside GCash...',
+    };
+  }
+
+  function renderGcashReturnHtml(opts: {
+    title: string;
+    subtitle: string;
+    badge: string;
+    accent: string;
+    amountText: string;
+    receiptNumber: string;
+  }) {
+    const esc = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${esc(opts.title)} · Tagoloan Rides</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:#0F0626; color:#F8FAFC; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+    .card { width:100%; max-width:420px; background:#1A1038; border:1px solid rgba(255,255,255,0.12); border-radius:24px; padding:28px 22px; text-align:center; box-shadow:0 24px 60px rgba(0,0,0,0.45); }
+    .pill { display:inline-block; padding:6px 14px; border-radius:999px; font-size:12px; font-weight:800; letter-spacing:0.6px; background:${opts.accent}22; color:${opts.accent}; border:1px solid ${opts.accent}55; margin-bottom:14px; }
+    h1 { margin:0 0 8px; font-size:22px; }
+    .amt { font-size:32px; font-weight:900; color:${opts.accent}; margin:10px 0; }
+    p { margin:0 0 18px; color:#CBD5E1; font-size:14px; line-height:1.5; }
+    .ref { font-family:ui-monospace,monospace; font-size:12px; color:#94A3B8; margin-bottom:20px; }
+    .btn { display:block; width:100%; padding:14px; border-radius:14px; border:none; background:#007DFE; color:#fff; font-weight:800; font-size:15px; cursor:pointer; text-decoration:none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="pill">${esc(opts.badge)}</div>
+    <h1>${esc(opts.title)}</h1>
+    <div class="amt">${esc(opts.amountText)}</div>
+    <p>${esc(opts.subtitle)}</p>
+    <div class="ref">Receipt: ${esc(opts.receiptNumber)}</div>
+    <button class="btn" onclick="window.close();">Return to Tagoloan Rides App</button>
+  </div>
+</body>
+</html>`;
+  }
+
+  router.get('/payments/gcash/status', requireAuth, (req, res) => {
+    const status = getPayMongoStatus();
+    res.json({
+      ...status,
+      webhookUrl: `${resolvePublicOrigin(req)}/api/webhooks/paymongo`,
+    });
+  });
+
+  router.post(
+    '/wallet/gcash-checkout',
+    requireAuth,
+    requireRole(['passenger']),
+    async (req: AuthedRequest, res) => {
+      const state = store.getState();
+      const user = store.findUserById(req.auth!.userId);
+      const amount = roundCurrency(Number(req.body?.amount));
+      if (!Number.isFinite(amount) || amount < 20 || amount > 10000) {
+        res.status(400).json({
+          error: 'GCash top-up amount must be between ₱20.00 and ₱10,000.00.',
+        });
+        return;
+      }
+
+      const gatewayStatus = getPayMongoStatus();
+      if (!gatewayStatus.configured) {
+        res.status(503).json({
+          error:
+            '1-Tap GCash Checkout is not connected yet. Ask Admin to add PAYMONGO_SECRET_KEY in Railway Variables.',
+          gatewayConfigured: false,
+        });
+        return;
+      }
+
+      const paymentId = store.createId('pay');
+      const receiptNumber = `RCP-GCASH-${crypto.randomInt(10000, 99999)}`;
+      const now = new Date().toISOString();
+
+      try {
+        const session = await createGcashCheckoutSession({
+          amountPhp: amount,
+          receiptNumber,
+          paymentId,
+          userId: req.auth!.userId,
+          customerName: user?.fullName ?? 'Tagoloan Rides Passenger',
+          customerEmail: user?.email ?? '',
+          customerPhone: user?.phone ?? '',
+          publicBaseUrl: resolvePublicOrigin(req),
+        });
+
+        const payment: PaymentRecord = {
+          id: paymentId,
+          bookingId: null,
+          userId: req.auth!.userId,
+          type: 'wallet_topup',
+          method: 'gateway',
+          amount,
+          status: 'pending_gateway',
+          gatewaySessionId: session.checkoutSessionId,
+          checkoutUrl: session.checkoutUrl,
+          gcashSenderName: user?.fullName ?? 'Passenger',
+          gcashSenderNumber: user?.phone ?? undefined,
+          verificationMethod: 'paymongo_gcash',
+          receiptNumber,
+          createdAt: now,
+        };
+        state.payments.unshift(payment);
+        store.addAuditLog({
+          actorId: req.auth!.userId,
+          actorName: user?.fullName ?? req.auth!.userId,
+          actorRole: 'passenger',
+          action: 'GCASH_CHECKOUT_STARTED',
+          targetType: 'payment',
+          targetId: payment.id,
+          details: `Started 1-Tap GCash Checkout for ₱${amount.toFixed(2)} (mode=${session.mode}, session=${session.checkoutSessionId}).`,
+        });
+        store.save();
+
+        res.status(201).json({
+          payment,
+          checkoutSessionId: session.checkoutSessionId,
+          checkoutUrl: session.checkoutUrl,
+          mode: session.mode,
+          message:
+            'Opening GCash Checkout... Confirm with your GCash MPIN & OTP to credit your wallet instantly.',
+        });
+      } catch (err) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Unable to reach GCash Checkout right now. Please try again.',
+        });
+      }
+    },
+  );
+
+  router.get('/wallet/topup/:id/verify', requireAuth, async (req: AuthedRequest, res) => {
+    const state = store.getState();
+    const payment = state.payments.find(
+      (p) =>
+        p.id === req.params.id &&
+        p.type === 'wallet_topup' &&
+        (p.userId === req.auth!.userId || req.auth!.role === 'admin'),
+    );
+    if (!payment) {
+      res.status(404).json({ error: 'GCash top-up session not found.' });
+      return;
+    }
+
+    if (
+      payment.status === 'paid' ||
+      payment.status === 'failed' ||
+      payment.status === 'cancelled' ||
+      payment.status === 'rejected'
+    ) {
+      const passenger = state.passengers.find((p) => p.userId === payment.userId);
+      res.json({
+        status: payment.status,
+        credited: payment.status === 'paid',
+        failureCode: payment.failureCode,
+        failureReason: payment.rejectionReason,
+        walletBalance: passenger?.walletBalance ?? 0,
+        payment,
+        message:
+          payment.status === 'paid'
+            ? `GCash payment confirmed! ₱${payment.amount.toFixed(2)} credited.`
+            : payment.rejectionReason || `Top-up status: ${payment.status}`,
+      });
+      return;
+    }
+
+    if (!payment.gatewaySessionId) {
+      res.status(400).json({ error: 'No active GCash checkout session found.' });
+      return;
+    }
+
+    const verification = await retrieveGcashCheckoutSession(payment.gatewaySessionId);
+    const settled = applyPayMongoVerification(payment, verification);
+    res.json(settled);
+  });
+
+  router.post(
+    '/wallet/topup/:id/cancel',
+    requireAuth,
+    requireRole(['passenger']),
+    (req: AuthedRequest, res) => {
+      const state = store.getState();
+      const payment = state.payments.find(
+        (p) =>
+          p.id === req.params.id &&
+          p.type === 'wallet_topup' &&
+          p.userId === req.auth!.userId,
+      );
+      if (!payment) {
+        res.status(404).json({ error: 'GCash top-up session not found.' });
+        return;
+      }
+      if (payment.status === 'paid') {
+        res.status(400).json({ error: 'This top-up is already paid and credited.' });
+        return;
+      }
+      const settled = applyPayMongoVerification(payment, {
+        status: 'cancelled',
+        failureCode: 'user_cancelled',
+        failureReason: 'Top-up was cancelled before payment completed. No amount was added.',
+      });
+      res.json(settled);
+    },
+  );
+
+  // Public GCash Checkout browser return URLs (verifies live status server-side immediately!)
+  router.get('/payments/paymongo/return', async (req, res) => {
+    const paymentId = typeof req.query.paymentId === 'string' ? req.query.paymentId : '';
+    const payment = store
+      .getState()
+      .payments.find((p) => p.id === paymentId && p.type === 'wallet_topup');
+    if (!payment) {
+      res.status(404).send(
+        renderGcashReturnHtml({
+          title: 'Payment Session Not Found',
+          subtitle: 'Return to Tagoloan Rides and check your Wallet balance.',
+          badge: 'TAGOLOAN RIDES',
+          accent: '#64748B',
+          amountText: '₱0.00',
+          receiptNumber: 'N/A',
+        }),
+      );
+      return;
+    }
+
+    let settled =
+      payment.status === 'paid'
+        ? applyPayMongoVerification(payment, { status: 'paid', paidAmountPhp: payment.amount })
+        : payment.gatewaySessionId
+          ? applyPayMongoVerification(
+              payment,
+              await retrieveGcashCheckoutSession(payment.gatewaySessionId),
+            )
+          : applyPayMongoVerification(payment, { status: 'pending' });
+
+    if (settled.status === 'paid') {
+      res.send(
+        renderGcashReturnHtml({
+          title: 'GCash Payment Successful!',
+          subtitle:
+            'Your real GCash transaction is confirmed and your Tagoloan Rides E-Wallet has been updated automatically.',
+          badge: 'VERIFIED & CREDITED',
+          accent: '#10B981',
+          amountText: `+₱${payment.amount.toFixed(2)}`,
+          receiptNumber: payment.receiptNumber,
+        }),
+      );
+      return;
+    }
+
+    if (settled.status === 'failed') {
+      res.send(
+        renderGcashReturnHtml({
+          title: 'GCash Payment Failed',
+          subtitle:
+            settled.failureReason ||
+            'Insufficient GCash funds or transaction declined. No amount was added to your wallet.',
+          badge: 'PAYMENT FAILED · ₱0 ADDED',
+          accent: '#EF4444',
+          amountText: `₱${payment.amount.toFixed(2)}`,
+          receiptNumber: payment.receiptNumber,
+        }),
+      );
+      return;
+    }
+
+    res.send(
+      renderGcashReturnHtml({
+        title: 'Confirming GCash Transaction...',
+        subtitle:
+          'Return to the Tagoloan Rides app — your wallet will update automatically as soon as GCash confirms your payment.',
+        badge: 'VERIFYING WITH GCASH',
+        accent: '#007DFE',
+        amountText: `₱${payment.amount.toFixed(2)}`,
+        receiptNumber: payment.receiptNumber,
+      }),
+    );
+  });
+
+  router.get('/payments/paymongo/cancel', (req, res) => {
+    const paymentId = typeof req.query.paymentId === 'string' ? req.query.paymentId : '';
+    const payment = store
+      .getState()
+      .payments.find((p) => p.id === paymentId && p.type === 'wallet_topup');
+    if (payment && payment.status !== 'paid') {
+      applyPayMongoVerification(payment, {
+        status: 'cancelled',
+        failureCode: 'cancelled_in_gcash',
+        failureReason: 'Top-up was cancelled inside GCash. No amount was deducted or added.',
+      });
+    }
+    res.send(
+      renderGcashReturnHtml({
+        title: 'GCash Top-Up Cancelled',
+        subtitle: 'You cancelled the payment before completing it. No amount was added to your wallet.',
+        badge: 'CANCELLED · NOT REQUESTED',
+        accent: '#F59E0B',
+        amountText: payment ? `₱${payment.amount.toFixed(2)}` : '₱0.00',
+        receiptNumber: payment?.receiptNumber ?? 'N/A',
+      }),
+    );
+  });
+
+  // Real-time Server-to-Server PayMongo Webhook (instant guaranteed settlement even if user closes browser!)
+  router.post('/webhooks/paymongo', async (req, res) => {
+    const rawBody =
+      (req as Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+    const sigHeader = req.header('paymongo-signature') || req.header('Paymongo-Signature');
+    if (!verifyPayMongoWebhookSignature(rawBody, sigHeader)) {
+      res.status(401).json({ error: 'Invalid PayMongo webhook signature.' });
+      return;
+    }
+
+    const eventAttrs = req.body?.data?.attributes;
+    const eventType: string = String(eventAttrs?.type ?? '');
+    const resource = eventAttrs?.data;
+    const resAttrs = resource?.attributes ?? {};
+    const meta = resAttrs?.metadata ?? {};
+
+    const state = store.getState();
+    const paymentId = typeof meta.paymentId === 'string' ? meta.paymentId : '';
+    const sessionId = typeof resource?.id === 'string' ? resource.id : '';
+    const payment = state.payments.find(
+      (p) =>
+        p.type === 'wallet_topup' &&
+        ((paymentId && p.id === paymentId) ||
+          (sessionId && p.gatewaySessionId === sessionId)),
+    );
+
+    if (!payment) {
+      res.status(200).json({ received: true, matched: false });
+      return;
+    }
+
+    if (eventType === 'checkout_session.payment.paid' || eventType === 'payment.paid') {
+      // If PAYMONGO_WEBHOOK_SECRET is not set, double-verify live with PayMongo API so forged webhooks can NEVER credit!
+      if (!getPayMongoStatus().webhookSecured && payment.gatewaySessionId) {
+        const liveCheck = await retrieveGcashCheckoutSession(payment.gatewaySessionId);
+        applyPayMongoVerification(payment, liveCheck);
+      } else {
+        const paymentsArr = Array.isArray(resAttrs.payments) ? resAttrs.payments : [];
+        const centavos = Number(
+          paymentsArr[0]?.attributes?.amount ?? resAttrs.amount ?? payment.amount * 100,
+        );
+        applyPayMongoVerification(payment, {
+          status: 'paid',
+          paidAmountPhp: Math.round((centavos / 100) * 100) / 100,
+          gatewayPaymentId: paymentsArr[0]?.id ?? resource?.id,
+        });
+      }
+      res.status(200).json({ received: true, matched: true, status: payment.status });
+      return;
+    }
+
+    if (eventType === 'payment.failed' || eventType === 'checkout_session.payment.failed') {
+      const code = String(
+        resAttrs.failed_code ??
+          resAttrs.last_payment_error?.sub_code ??
+          resAttrs.last_payment_error?.code ??
+          'insufficient_funds',
+      );
+      const msg = String(
+        resAttrs.failed_message ??
+          resAttrs.last_payment_error?.failed_message ??
+          resAttrs.last_payment_error?.detail ??
+          '',
+      );
+      applyPayMongoVerification(payment, {
+        status: 'failed',
+        failureCode: code,
+        failureReason: mapGcashFailureReason(code, msg),
+      });
+      res.status(200).json({ received: true, matched: true, status: payment.status });
+      return;
+    }
+
+    res.status(200).json({ received: true, eventType });
+  });
 
   router.post(
     '/wallet/topup',

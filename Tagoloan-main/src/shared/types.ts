@@ -26,6 +26,7 @@ export type PaymentStatus =
   | 'pending_verification'
   | 'paid'
   | 'rejected'
+  | 'cancelled'
   | 'refunded'
   | 'failed';
 
@@ -340,9 +341,11 @@ export interface PaymentRecord {
   gcashReferenceNumber?: string;
   gcashSenderName?: string;
   gcashSenderNumber?: string;
+  checkoutUrl?: string;
+  failureCode?: string;
   proofImageUrl?: string;
   proofImageHash?: string;
-  verificationMethod?: 'auto_vision' | 'auto_ocr' | 'admin_manual';
+  verificationMethod?: 'paymongo_gcash' | 'auto_vision' | 'auto_ocr' | 'admin_manual';
   verificationSummary?: string;
   verifiedAmount?: number;
   verifiedBy?: string;

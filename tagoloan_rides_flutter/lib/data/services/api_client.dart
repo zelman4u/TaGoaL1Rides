@@ -634,6 +634,74 @@ class ApiClient {
 
   Future<
     ({
+      PaymentRecord payment,
+      String checkoutSessionId,
+      String checkoutUrl,
+      String mode,
+      String message,
+    })
+  >
+  startGcashCheckout(double amount) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/wallet/gcash-checkout',
+      body: {'amount': amount},
+    );
+    return (
+      payment: PaymentRecord.fromJson(
+        (data['payment'] as Map<String, dynamic>?) ?? const {},
+      ),
+      checkoutSessionId: data['checkoutSessionId']?.toString() ?? '',
+      checkoutUrl: data['checkoutUrl']?.toString() ?? '',
+      mode: data['mode']?.toString() ?? 'live',
+      message: data['message']?.toString() ?? 'Opening GCash Checkout...',
+    );
+  }
+
+  Future<
+    ({
+      String status,
+      bool credited,
+      String? failureCode,
+      String? failureReason,
+      double walletBalance,
+      PaymentRecord payment,
+      String message,
+    })
+  >
+  verifyGcashTopup(String paymentId) async {
+    final data = await _requestJson(
+      'GET',
+      '/api/wallet/topup/$paymentId/verify',
+    );
+    return (
+      status: data['status']?.toString() ?? 'pending_gateway',
+      credited: data['credited'] == true,
+      failureCode: data['failureCode']?.toString(),
+      failureReason: data['failureReason']?.toString(),
+      walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0.0,
+      payment: PaymentRecord.fromJson(
+        (data['payment'] as Map<String, dynamic>?) ?? const {},
+      ),
+      message: data['message']?.toString() ?? '',
+    );
+  }
+
+  Future<({String status, double walletBalance, String message})>
+  cancelGcashTopup(String paymentId) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/wallet/topup/$paymentId/cancel',
+    );
+    return (
+      status: data['status']?.toString() ?? 'cancelled',
+      walletBalance: (data['walletBalance'] as num?)?.toDouble() ?? 0.0,
+      message: data['message']?.toString() ?? 'Top-up cancelled.',
+    );
+  }
+
+  Future<
+    ({
       bool pendingVerification,
       bool credited,
       PaymentRecord payment,

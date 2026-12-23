@@ -633,11 +633,13 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
         _snack(
           'GCash Top-Up Confirmed! ${creditedAmt != null ? formatPhp(creditedAmt) : 'Your top-up'} has been verified and added to your wallet.',
         );
-      } else if (decision == 'rejected') {
+      } else if (decision == 'failed' || decision == 'rejected') {
         final reason =
             p['rejectionReason']?.toString() ??
-            'Real transfer could not be verified.';
-        _snack('GCash Top-Up Not Confirmed: $reason', isError: true);
+            'Insufficient GCash funds or payment declined.';
+        _snack('GCash Payment Failed: $reason', isError: true);
+      } else if (decision == 'cancelled') {
+        _snack('GCash top-up was cancelled. No amount was added.');
       }
       _refreshAll();
     } else if (ev.type == 'booking:updated' ||
@@ -911,15 +913,13 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
   }
 
   Future<void> _topupWallet(double amount) async {
-    final submitted = await showGcashTopupSheet(
+    final credited = await showGcashTopupSheet(
       context,
       api: widget.api,
-      merchant: widget.config.settings.gcashMerchant,
-      defaultSenderName: widget.session.user.fullName,
-      defaultSenderNumber: widget.session.user.phone,
+      gatewayStatus: widget.config.gcashGateway,
       initialAmount: amount,
     );
-    if (submitted == true && mounted) {
+    if (credited == true && mounted) {
       await _refreshAll();
     }
   }
@@ -2920,7 +2920,6 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
         )
         .toList();
     final pendingSum = pendingTopups.fold<double>(0, (s, p) => s + p.amount);
-    final merchant = widget.config.settings.gcashMerchant;
     const gcashBlue = Color(0xFF007DFE);
 
     return ListView(
@@ -3069,7 +3068,7 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
         ).animate().fadeIn(duration: 320.ms).slideY(begin: 0.06, end: 0),
         const SizedBox(height: 16),
 
-        // 2. Official GCash Receiving Details Card (full-width & aligned)
+        // 2. 1-Tap GCash Direct Checkout Status Card (full-width & aligned)
         GlassCard(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -3085,7 +3084,7 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Icon(
-                      LucideIcons.smartphone,
+                      LucideIcons.zap,
                       color: gcashBlue,
                       size: 18,
                     ),
@@ -3096,11 +3095,15 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Official GCash Top-Up Account',
+                          '1-Tap GCash Direct Checkout',
                           style: AppTheme.displayStyle(fontSize: 14.5),
                         ),
                         Text(
-                          '0% fee · Real-time verified wallet credit',
+                          widget.config.gcashGateway?.isLive == true
+                              ? 'Connected Live · Instant real-balance check'
+                              : (widget.config.gcashGateway?.isTest == true
+                                    ? 'Sandbox Connected · Instant balance check'
+                                    : 'No screenshots or manual reference # needed'),
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
@@ -3109,75 +3112,10 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              if (merchant != null && merchant.isConfigured) ...[
-                if (merchant.qrImageUrl.trim().isNotEmpty) ...[
-                  Center(
-                    child: GestureDetector(
-                      onTap: () => showImageInspectionDialog(
-                        context,
-                        title: 'Official Tagoloan Rides GCash QR',
-                        subtitle:
-                            '${merchant.accountName} · ${merchant.mobileNumber}',
-                        imageUrl: merchant.qrImageUrl,
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: BrandImage(
-                          url: merchant.qrImageUrl,
-                          width: 160,
-                          height: 160,
-                          borderRadius: BorderRadius.circular(14),
-                          fallbackIcon: Icons.qr_code_2_rounded,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            merchant.accountName,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                          if (merchant.mobileNumber.isNotEmpty)
-                            Text(
-                              merchant.mobileNumber,
-                              style: AppTheme.monoStyle(
-                                fontSize: 13,
-                                color: gcashBlue,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (merchant.mobileNumber.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: merchant.mobileNumber),
-                          );
-                          _snack(
-                            'Copied GCash number ${merchant.mobileNumber}',
-                          );
-                        },
-                        icon: const Icon(LucideIcons.copy, size: 15),
-                        label: const Text('Copy #'),
-                      ),
-                  ],
-                ),
-              ] else
-                Text(
-                  'Send real GCash funds to the official Tagoloan Rides GCash account, then upload your GCash receipt screenshot — the system scans and credits verified transfers automatically in real time.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              Text(
+                'Just pick an amount and tap Pay with GCash. Confirm with your GCash MPIN & OTP: if your GCash balance is low it immediately returns Failed (₱0 added); if enough funds exist, your wallet updates automatically in real time.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
         ),
@@ -3236,11 +3174,14 @@ class _PassengerPortalScreenState extends State<PassengerPortalScreen> {
                               ),
                               Text(
                                 p.status == 'paid'
-                                    ? 'Verified & credited to your wallet'
-                                    : (p.status == 'rejected'
+                                    ? 'Confirmed & credited to your wallet'
+                                    : (p.status == 'failed' ||
+                                              p.status == 'rejected'
                                           ? (p.rejectionReason ??
-                                                'Not confirmed')
-                                          : 'Awaiting real-time GCash verification'),
+                                                'Failed — insufficient GCash funds or declined')
+                                          : (p.status == 'cancelled'
+                                                ? 'Cancelled — no amount added'
+                                                : 'Waiting for GCash confirmation')),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.bodySmall,

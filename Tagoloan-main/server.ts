@@ -32,7 +32,14 @@ export function createRiderApp(customDbPath?: string) {
     }
     next();
   });
-  app.use(express.json({ limit: '12mb' }));
+  app.use(
+    express.json({
+      limit: '12mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
 
   const uploadsDir = resolveUploadsDir();
   if (!fs.existsSync(uploadsDir)) {
