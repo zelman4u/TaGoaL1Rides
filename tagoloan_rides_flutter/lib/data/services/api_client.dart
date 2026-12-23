@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../models/onboarding_models.dart';
 import '../models/pasugo_recommendations_model.dart';
 import '../models/rush_models.dart';
+import 'server_config.dart';
 
 class ApiException implements Exception {
   const ApiException(
@@ -27,7 +28,7 @@ class ApiException implements Exception {
 
 class ApiClient {
   ApiClient({String? baseUrl, http.Client? httpClient})
-    : _baseUrl = baseUrl ?? 'http://localhost:3000',
+    : _baseUrl = baseUrl ?? ServerConfig.defaultBaseUrl(),
       _http = httpClient ?? http.Client();
 
   String _baseUrl;

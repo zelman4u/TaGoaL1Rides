@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ServerConfig {
+  static const String productionBaseUrl =
+      'https://tagoal1rides-production.up.railway.app';
+
   static const _keyBaseUrl = 'tagoloan_api_base_url';
   static const _keyToken = 'tagoloan_auth_token';
   static const _keyUserRole = 'tagoloan_user_role';
@@ -9,6 +12,13 @@ class ServerConfig {
   static const _keyBgSyncEnabled = 'tagoloan_bg_sync_enabled';
   static const _keySeenNotifIds = 'tagoloan_seen_notif_ids';
   static const _keyPermPromptShown = 'tagoloan_perm_prompt_shown';
+
+  static bool _isLocalDevUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('10.0.2.2') ||
+        lower.contains('localhost') ||
+        lower.contains('127.0.0.1');
+  }
 
   static String defaultBaseUrl() {
     const envUrl = String.fromEnvironment('API_BASE_URL');
@@ -26,8 +36,9 @@ class ServerConfig {
       }
       return 'http://localhost:3001';
     }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:3001';
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      return productionBaseUrl;
     }
     return 'http://localhost:3001';
   }
@@ -43,10 +54,21 @@ class ServerConfig {
   static Future<String> loadBaseUrl() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_keyBaseUrl);
+    final def = defaultBaseUrl();
     if (saved != null && saved.trim().isNotEmpty) {
-      return _normalizeUrl(saved);
+      final normalized = _normalizeUrl(saved);
+      // On real mobile phones running production builds, never stay stuck on stale emulator/localhost URLs
+      if (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS) &&
+          !_isLocalDevUrl(def) &&
+          _isLocalDevUrl(normalized)) {
+        await prefs.setString(_keyBaseUrl, def);
+        return def;
+      }
+      return normalized;
     }
-    return defaultBaseUrl();
+    return def;
   }
 
   static Future<String> saveBaseUrl(String url) async {

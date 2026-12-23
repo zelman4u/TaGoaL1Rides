@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.0',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.0',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 1) || 1),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 1) || 1),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.1',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.1',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 2) || 2),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 2) || 2),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'Tagoloan Rides mobile release: Pasakay, Pasugo, Pasa-Buy, Pick-Up, real-GPS live map tracking, and instant in-app messaging.',
+      'v1.0.1: Connects directly to live Railway server, adds in-app Customer Service & App Upgrade feedback hub, real-GPS tracking, and Pasa-Buy updates.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',

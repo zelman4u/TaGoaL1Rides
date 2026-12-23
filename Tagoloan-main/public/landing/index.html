@@ -636,8 +636,10 @@
         document.getElementById('releaseNotesBox').textContent =
           data.releaseNotes || 'Latest Tagoloan Rides Android release.';
         if (data.apkDownloadUrl) {
-          document.getElementById('apkDownloadBtn').href = data.apkDownloadUrl;
-          document.getElementById('apkDownloadBtn2').href = data.apkDownloadUrl;
+          var sep = data.apkDownloadUrl.indexOf('?') >= 0 ? '&' : '?';
+          var freshUrl = data.apkDownloadUrl + sep + 'v=' + (data.buildNumber || 2);
+          document.getElementById('apkDownloadBtn').href = freshUrl;
+          document.getElementById('apkDownloadBtn2').href = freshUrl;
         }
         document.getElementById('apkStatusHint').textContent = data.apkAvailable
           ? 'Verified APK package hosted live (' + data.apkSizeMb + ' MB) · Force Update ' + (data.forceUpdate ? 'Enabled' : 'Optional')
