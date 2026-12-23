@@ -36,3 +36,7 @@ tagoloan_rides_flutter/ios/Pods/
 .DS_Store
 Thumbs.db
 __pycache__/
+
+# Runtime session secret keys
+**/session-secret.key
+Tagoloan-main/data/
