@@ -577,16 +577,6 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
                             ),
                           ),
                         IconButton(
-                          tooltip: 'Connection Settings',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: widget.onConfigureServer,
-                          icon: const Icon(
-                            Icons.dns_rounded,
-                            color: Colors.white70,
-                            size: 20,
-                          ),
-                        ),
-                        IconButton(
                           tooltip: widget.darkMode
                               ? 'Light theme'
                               : 'Dark theme',
@@ -811,11 +801,12 @@ class _AuthPortalScreenState extends State<AuthPortalScreen> {
             ),
           ),
           const SizedBox(width: 6),
-          IconButton(
-            tooltip: 'Connection Settings',
-            onPressed: widget.onConfigureServer,
-            icon: const Icon(Icons.dns_rounded),
-          ),
+          if (widget.portalMode == AppPortalMode.admin)
+            IconButton(
+              tooltip: 'Connection Settings',
+              onPressed: widget.onConfigureServer,
+              icon: const Icon(Icons.dns_rounded),
+            ),
           IconButton(
             tooltip: widget.darkMode ? 'Light theme' : 'Dark theme',
             onPressed: widget.onToggleDark,

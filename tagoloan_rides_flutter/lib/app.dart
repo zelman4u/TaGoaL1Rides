@@ -226,11 +226,12 @@ class _TagoloanRideAppState extends State<TagoloanRideApp>
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: _showServerConfigDialog,
-                            icon: const Icon(Icons.dns_rounded),
-                            label: const Text('Server URL'),
-                          ),
+                          if (_portalMode == AppPortalMode.admin)
+                            OutlinedButton.icon(
+                              onPressed: _showServerConfigDialog,
+                              icon: const Icon(Icons.dns_rounded),
+                              label: const Text('Server URL'),
+                            ),
                           FilledButton.icon(
                             onPressed: () =>
                                 _controller.loadBootstrapConfig(force: true),
