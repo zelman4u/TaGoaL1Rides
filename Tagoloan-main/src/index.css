@@ -1,0 +1,149 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes rider-pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.rider-beacon {
+  animation: rider-pulse-ring 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes route-dash-flow {
+  from {
+    stroke-dashoffset: 18;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.route-dash-flow {
+  animation: route-dash-flow 1.4s linear infinite;
+}
+
+@keyframes moto-wheel-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes moto-chassis-bounce {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-0.6deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(0.7deg);
+  }
+}
+
+@keyframes moto-road-scroll {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 48;
+  }
+}
+
+@keyframes moto-wind-streak {
+  0% {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(-56px);
+    opacity: 0;
+  }
+}
+
+@keyframes moto-progress-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.moto-wheel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: moto-wheel-spin 0.65s linear infinite;
+}
+
+.moto-chassis-bounce {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: moto-chassis-bounce 0.7s ease-in-out infinite;
+}
+
+.moto-road-scroll {
+  animation: moto-road-scroll 0.55s linear infinite;
+}
+
+.moto-wind-streak-1 {
+  animation: moto-wind-streak 0.9s linear infinite;
+}
+
+.moto-wind-streak-2 {
+  animation: moto-wind-streak 0.9s linear 0.35s infinite;
+}
+
+.moto-progress-bar {
+  animation: moto-progress-bar 1.3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rider-beacon,
+  .route-dash-flow,
+  .moto-wheel-spin,
+  .moto-chassis-bounce,
+  .moto-road-scroll,
+  .moto-wind-streak-1,
+  .moto-wind-streak-2,
+  .moto-progress-bar {
+    animation: none;
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "tagoloan-rides-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Tagoloan Rides (TaGoaL1Rides) — Express Backend, Advertisement Landing Page + APK Host, Admin-Only Web Portal, and Flutter Mobile App",
+  "scripts": {
+    "install:server": "cd Tagoloan-main && npm install",
+    "start": "cd Tagoloan-main && npm run start",
+    "dev": "cd Tagoloan-main && npm run dev",
+    "test": "cd Tagoloan-main && npm run test"
+  }
+}

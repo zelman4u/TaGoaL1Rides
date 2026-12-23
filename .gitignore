@@ -1,0 +1,38 @@
+# Secrets & Environment Variables (NEVER commit credentials or SMTP passwords)
+.env
+.env.*
+!.env.example
+
+# Node & TypeScript build artifacts
+node_modules/
+**/node_modules/
+Tagoloan-main/dist/
+Tagoloan-main/uploads/*
+!Tagoloan-main/uploads/.gitkeep
+Tagoloan-main/server/data/*.json
+Tagoloan-main/data/*.json
+*.tsbuildinfo
+
+# Flutter build & tool caches
+tagoloan_rides_flutter/build/
+tagoloan_rides_flutter/.dart_tool/
+tagoloan_rides_flutter/.packages
+tagoloan_rides_flutter/.pub-cache/
+tagoloan_rides_flutter/.flutter-plugins
+tagoloan_rides_flutter/.flutter-plugins-dependencies
+tagoloan_rides_flutter/android/.gradle/
+tagoloan_rides_flutter/android/local.properties
+tagoloan_rides_flutter/android/app/debug/
+tagoloan_rides_flutter/android/app/profile/
+tagoloan_rides_flutter/android/app/release/
+tagoloan_rides_flutter/windows/flutter/ephemeral/
+tagoloan_rides_flutter/ios/Pods/
+
+# Local archives, temp files, logs & OS artifacts
+*.rar
+*.zip
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+__pycache__/

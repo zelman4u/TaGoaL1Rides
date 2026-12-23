@@ -1,0 +1,6 @@
+{
+  "name": "RIDER",
+  "description": "Complete real-time ride-hailing and passenger transportation platform with unified authentication and dedicated Passenger, Rider, and Administrator portals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

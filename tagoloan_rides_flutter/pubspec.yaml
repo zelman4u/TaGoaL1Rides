@@ -1,0 +1,47 @@
+name: tagoloan_rides
+description: Tagoloan Ride - Full Flutter ride-hailing platform (Mobile Passenger/Rider + Web/Windows Admin).
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.9.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.3.0
+  web_socket_channel: ^3.0.2
+  flutter_map: ^8.1.1
+  latlong2: ^0.9.1
+  intl: ^0.20.2
+  shared_preferences: ^2.5.3
+  flutter_animate: ^4.5.2
+  google_fonts: ^8.1.0
+  animations: ^2.2.0
+  fl_chart: ^1.3.2
+  image_picker: ^1.2.2
+  permission_handler: ^12.0.1
+  geolocator: ^14.0.2
+  flutter_local_notifications: ^19.5.0
+  flutter_background_service: ^5.1.0
+  shadcn_ui: ^0.53.0
+  lucide_icons_flutter: ^3.0.0
+  skeletonizer: ^3.0.0
+  wolt_modal_sheet: ^0.11.0
+  toastification: ^3.0.3
+  confetti: ^0.8.0
+  lottie: ^3.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+    - assets/images/branding/
+    - assets/images/cartoon_fleet/
+    - assets/animations/
