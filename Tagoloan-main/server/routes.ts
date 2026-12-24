@@ -47,6 +47,7 @@ import {
   haversineDistanceKm,
   roundCurrency,
 } from '../src/shared/pricing';
+import { projectTagoloanLatLngToPercent } from '../src/shared/mapTracker';
 import type {
   Booking,
   BookingStatus,
@@ -3508,13 +3509,42 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
         }
 
         const now = new Date().toISOString();
+        const passengerUser = store.findUserById(booking.passengerId);
+        const rawGpsLat = Number(req.body?.gpsLat);
+        const rawGpsLng = Number(req.body?.gpsLng);
+        if (Number.isFinite(rawGpsLat) && Number.isFinite(rawGpsLng)) {
+          store.recordRealRiderLocation(rider.userId, rawGpsLat, rawGpsLng);
+        }
+        const dispatchLat =
+          Number.isFinite(rawGpsLat) && Number.isFinite(rawGpsLng)
+            ? Number(rawGpsLat.toFixed(6))
+            : rider.currentLocation.lat;
+        const dispatchLng =
+          Number.isFinite(rawGpsLat) && Number.isFinite(rawGpsLng)
+            ? Number(rawGpsLng.toFixed(6))
+            : rider.currentLocation.lng;
+        const dispatchProj = projectTagoloanLatLngToPercent(dispatchLat, dispatchLng);
+        const dispatchPin = {
+          lat: dispatchLat,
+          lng: dispatchLng,
+          mapX: dispatchProj.mapX,
+          mapY: dispatchProj.mapY,
+          bookingId: booking.id,
+          passengerId: booking.passengerId,
+          passengerName: passengerUser?.fullName ?? booking.passengerId,
+          address: booking.pickup.name,
+          pinnedAt: now,
+        };
+        rider.lastDispatchPin = dispatchPin;
+        booking.dispatchPin = dispatchPin;
+
         booking.riderId = rider.userId;
         booking.status = 'assigned';
         booking.updatedAt = now;
         booking.timeline.push({
           status: 'assigned',
           timestamp: now,
-          note: `Accepted by ${riderUser.fullName}`,
+          note: `Accepted by ${riderUser.fullName} (Security dispatch GPS pinned)`,
         });
 
         const enriched = store.enrichBooking(booking);
@@ -3525,6 +3555,15 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
           message: `${riderUser.fullName} accepted your ride and is preparing to depart.`,
           kind: 'booking',
           relatedBookingId: booking.id,
+        });
+        store.addAuditLog({
+          actorId: rider.userId,
+          actorName: riderUser.fullName,
+          actorRole: 'rider',
+          action: 'RIDER_DISPATCH_PIN_RECORDED',
+          targetType: 'booking',
+          targetId: booking.id,
+          details: `Auto-pinned dispatch GPS (${dispatchLat}, ${dispatchLng}) for passenger ${passengerUser?.fullName ?? booking.passengerId}.`,
         });
         store.save();
 
@@ -3537,6 +3576,7 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
         hub.sendToUser(booking.passengerId, 'booking:updated', enriched);
         hub.sendToRole('rider', 'booking:updated', enriched);
         hub.sendToRole('admin', 'booking:updated', enriched);
+        hub.sendToRole('admin', 'fleet:live_tick', store.getLiveFleetSnapshot(now));
 
         res.json(enriched);
       } finally {
@@ -3605,7 +3645,14 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
 
       const rider = state.riders.find((r) => r.userId === req.auth!.userId)!;
       const riderUser = store.findUserById(req.auth!.userId)!;
+      const passengerUser = store.findUserById(booking.passengerId);
       const now = new Date().toISOString();
+      const rawGpsLat = Number(req.body?.gpsLat);
+      const rawGpsLng = Number(req.body?.gpsLng);
+      const hasDeviceGps = Number.isFinite(rawGpsLat) && Number.isFinite(rawGpsLng);
+      if (hasDeviceGps) {
+        store.recordRealRiderLocation(rider.userId, rawGpsLat, rawGpsLng);
+      }
 
       booking.status = nextStatus;
       booking.updatedAt = now;
@@ -3617,13 +3664,15 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
           note: `${riderUser.fullName} is en route to pickup`,
         });
       } else if (nextStatus === 'arrived') {
-        rider.currentLocation = {
-          lat: booking.pickup.lat,
-          lng: booking.pickup.lng,
-          mapX: booking.pickup.mapX,
-          mapY: booking.pickup.mapY,
-          updatedAt: now,
-        };
+        if (!hasDeviceGps && rider.locationSource !== 'gps') {
+          rider.currentLocation = {
+            lat: booking.pickup.lat,
+            lng: booking.pickup.lng,
+            mapX: booking.pickup.mapX,
+            mapY: booking.pickup.mapY,
+            updatedAt: now,
+          };
+        }
         booking.timeline.push({
           status: 'arrived',
           timestamp: now,
@@ -3637,10 +3686,26 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
           relatedBookingId: booking.id,
         });
       } else if (nextStatus === 'started') {
+        const startLat = hasDeviceGps ? Number(rawGpsLat.toFixed(6)) : rider.currentLocation.lat;
+        const startLng = hasDeviceGps ? Number(rawGpsLng.toFixed(6)) : rider.currentLocation.lng;
+        const startProj = projectTagoloanLatLngToPercent(startLat, startLng);
+        const dispatchPin = {
+          lat: startLat,
+          lng: startLng,
+          mapX: startProj.mapX,
+          mapY: startProj.mapY,
+          bookingId: booking.id,
+          passengerId: booking.passengerId,
+          passengerName: passengerUser?.fullName ?? booking.passengerId,
+          address: booking.pickup.name,
+          pinnedAt: now,
+        };
+        rider.lastDispatchPin = dispatchPin;
+        booking.dispatchPin = dispatchPin;
         booking.timeline.push({
           status: 'started',
           timestamp: now,
-          note: `Trip started toward ${booking.destination.name}`,
+          note: `Trip started toward ${booking.destination.name} (Pickup GPS pinned)`,
         });
         store.addNotification({
           userId: booking.passengerId,
@@ -3648,6 +3713,15 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
           message: `You are on the way to ${booking.destination.name}.`,
           kind: 'booking',
           relatedBookingId: booking.id,
+        });
+        store.addAuditLog({
+          actorId: rider.userId,
+          actorName: riderUser.fullName,
+          actorRole: 'rider',
+          action: 'RIDER_DISPATCH_PIN_RECORDED',
+          targetType: 'booking',
+          targetId: booking.id,
+          details: `Auto-pinned pickup/start GPS (${startLat}, ${startLng}) for passenger ${passengerUser?.fullName ?? booking.passengerId}.`,
         });
       } else if (nextStatus === 'completed') {
 
@@ -3671,13 +3745,50 @@ export function createApiRouter(store: RiderStore, hub: RealtimeHub) {
         rider.isOnline = false;
         rider.lastCompletedServiceAt = now;
         rider.cooldownUntil = cooldownUntil;
+
+        const dropLat = hasDeviceGps
+          ? Number(rawGpsLat.toFixed(6))
+          : rider.locationSource === 'gps'
+            ? rider.currentLocation.lat
+            : booking.destination.lat;
+        const dropLng = hasDeviceGps
+          ? Number(rawGpsLng.toFixed(6))
+          : rider.locationSource === 'gps'
+            ? rider.currentLocation.lng
+            : booking.destination.lng;
+        const dropProj = projectTagoloanLatLngToPercent(dropLat, dropLng);
         rider.currentLocation = {
-          lat: booking.destination.lat,
-          lng: booking.destination.lng,
-          mapX: booking.destination.mapX,
-          mapY: booking.destination.mapY,
+          lat: dropLat,
+          lng: dropLng,
+          mapX: dropProj.mapX,
+          mapY: dropProj.mapY,
+          speedKmh: 0,
+          headingDeg: rider.currentLocation.headingDeg ?? 0,
           updatedAt: now,
         };
+        const dropoffPin = {
+          lat: dropLat,
+          lng: dropLng,
+          mapX: dropProj.mapX,
+          mapY: dropProj.mapY,
+          bookingId: booking.id,
+          passengerId: booking.passengerId,
+          passengerName: passengerUser?.fullName ?? booking.passengerId,
+          address: booking.destination.name,
+          pinnedAt: now,
+        };
+        rider.lastDropoffPin = dropoffPin;
+        booking.dropoffPin = dropoffPin;
+        store.addAuditLog({
+          actorId: rider.userId,
+          actorName: riderUser.fullName,
+          actorRole: 'rider',
+          action: 'RIDER_DROPOFF_PIN_RECORDED',
+          targetType: 'booking',
+          targetId: booking.id,
+          details: `Auto-pinned passenger drop-off GPS (${dropLat}, ${dropLng}) for ${passengerUser?.fullName ?? booking.passengerId} at ${booking.destination.name}.`,
+        });
+        hub.sendToRole('admin', 'fleet:live_tick', store.getLiveFleetSnapshot(now));
         hub.broadcastAll('rider:availability', {
           riderId: rider.userId,
           isOnline: false,

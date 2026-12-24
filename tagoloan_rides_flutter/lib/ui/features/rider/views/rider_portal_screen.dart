@@ -102,6 +102,11 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
   final _licenseCtrl = TextEditingController();
   final _govIdCtrl = TextEditingController();
   StreamSubscription<WsEvent>? _wsSub;
+  StreamSubscription<dynamic>? _gpsStreamSub;
+  Timer? _gpsHeartbeatTimer;
+  DateTime? _lastGpsSentAt;
+  bool _gpsAutoActive = false;
+  bool _gpsPermissionDenied = false;
   Timer? _cooldownTimer;
   int _cooldownSeconds = 0;
 
@@ -194,10 +199,14 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
         if (ev.type == 'booking:created' && !_isLockedPendingApproval) {
           _snack('New available ride request received!');
         }
+        if (ev.type == 'rider:verification_updated') {
+          unawaited(_startAutoLiveGps());
+        }
         _refreshAll();
       }
     });
     _syncCooldownTicker(widget.session.riderProfile);
+    unawaited(_startAutoLiveGps());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_maybeTriggerNewAccountWalkthrough());
     });
@@ -678,6 +687,8 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
   @override
   void dispose() {
     _cooldownTimer?.cancel();
+    _gpsHeartbeatTimer?.cancel();
+    _gpsStreamSub?.cancel();
     _wsSub?.cancel();
     _docNumCtrl.dispose();
     _vehicleModelCtrl.dispose();
@@ -840,41 +851,87 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
     }
   }
 
-  Future<void> _broadcastGpsStep() async {
-    final profile = widget.session.riderProfile;
-    if (profile == null) return;
+  /// Continuously streams the rider's real device GPS to the server automatically
+  /// (both with AND without passengers) — zero manual "Ping GPS" tapping required.
+  Future<void> _startAutoLiveGps() async {
+    if (_isLockedPendingApproval) return;
+    if (_gpsStreamSub != null) return;
 
-    // Real-only GPS policy: never fabricate or step synthetic coordinates.
-    // The live map must only move when the rider's physical GPS device actually moves.
-    final liveGps = await MobileDeviceService.instance.getCurrentGpsPoint();
-    if (liveGps == null) {
-      _snack(
-        'Real device GPS unavailable. Enable Location Services & GPS permission so your actual position can be shared.',
-        isError: true,
-      );
+    final stream = await MobileDeviceService.instance.watchLiveGpsStream();
+    if (!mounted) return;
+    if (stream == null) {
+      setState(() {
+        _gpsAutoActive = false;
+        _gpsPermissionDenied = true;
+      });
       return;
     }
 
-    final projected = projectTagoloanLatLngToPercent(liveGps.lat, liveGps.lng);
+    setState(() {
+      _gpsAutoActive = true;
+      _gpsPermissionDenied = false;
+    });
+
+    // Immediate real GPS sync on open
+    unawaited(_syncCurrentGpsSilently(force: true));
+
+    _gpsStreamSub = stream.listen(
+      (pos) {
+        if (!mounted || _isLockedPendingApproval) return;
+        final now = DateTime.now();
+        if (_lastGpsSentAt != null &&
+            now.difference(_lastGpsSentAt!).inMilliseconds < 2200) {
+          return;
+        }
+        unawaited(_pushRealGpsCoords(pos.latitude, pos.longitude));
+      },
+      onError: (_) {},
+    );
+
+    // 6-second real-GPS heartbeat keeps Admin map live even during brief pauses/stops
+    _gpsHeartbeatTimer?.cancel();
+    _gpsHeartbeatTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!mounted || _isLockedPendingApproval) return;
+      final now = DateTime.now();
+      if (_lastGpsSentAt == null ||
+          now.difference(_lastGpsSentAt!).inSeconds >= 5) {
+        unawaited(_syncCurrentGpsSilently(force: false));
+      }
+    });
+  }
+
+  Future<void> _syncCurrentGpsSilently({required bool force}) async {
+    if (_isLockedPendingApproval) return;
+    final liveGps = await MobileDeviceService.instance.getCurrentGpsPoint();
+    if (!mounted || liveGps == null) return;
+    if (!force &&
+        _lastGpsSentAt != null &&
+        DateTime.now().difference(_lastGpsSentAt!).inMilliseconds < 2000) {
+      return;
+    }
+    await _pushRealGpsCoords(liveGps.lat, liveGps.lng);
+  }
+
+  Future<void> _pushRealGpsCoords(double lat, double lng) async {
+    final profile = widget.session.riderProfile;
+    if (profile == null || _isLockedPendingApproval) return;
+    _lastGpsSentAt = DateTime.now();
+    final projected = projectTagoloanLatLngToPercent(lat, lng);
     try {
       final loc = await widget.api.updateRiderLocation(
-        lat: liveGps.lat,
-        lng: liveGps.lng,
+        lat: lat,
+        lng: lng,
         mapX: projected.x,
         mapY: projected.y,
       );
+      if (!mounted) return;
       widget.onSessionUpdate(
         widget.session.copyWith(
           riderProfile: profile.copyWith(currentLocation: loc),
         ),
       );
-      _snack(
-        loc.speedKmh > 0.5
-            ? 'Live GPS updated (${loc.speedKmh.round()} km/h).'
-            : 'Live GPS updated (Stationary at current location).',
-      );
-    } catch (e) {
-      _snack(e.toString(), isError: true);
+    } catch (_) {
+      // Silent retry on next GPS tick
     }
   }
 
@@ -888,9 +945,16 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
       _claimingBookingId = id;
     });
     try {
-      await widget.api.acceptBooking(id);
+      final gps =
+          MobileDeviceService.instance.cachedGpsPoint ??
+          await MobileDeviceService.instance.getCurrentGpsPoint();
+      await widget.api.acceptBooking(
+        id,
+        gpsLat: gps?.lat,
+        gpsLng: gps?.lng,
+      );
       await _refreshAll();
-      _snack('Ride accepted! Proceed to pickup.');
+      _snack('Ride accepted! Dispatch location automatically pinned for security.');
     } on ApiException catch (e) {
       if (e.statusCode == 409) {
         final winner = e.data['claimedByRiderName']?.toString() ?? 'another rider';
@@ -924,7 +988,15 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
     }
     setState(() => _loading = true);
     try {
-      await widget.api.updateTripStatus(booking.id, status: next);
+      final gps =
+          MobileDeviceService.instance.cachedGpsPoint ??
+          await MobileDeviceService.instance.getCurrentGpsPoint();
+      await widget.api.updateTripStatus(
+        booking.id,
+        status: next,
+        gpsLat: gps?.lat,
+        gpsLng: gps?.lng,
+      );
       await _refreshAll();
       _snack('Trip status: ${next.toUpperCase()}.');
     } catch (e) {
@@ -1013,16 +1085,21 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
               ),
               onPressed: () async {
                 try {
+                  final gps =
+                      MobileDeviceService.instance.cachedGpsPoint ??
+                      await MobileDeviceService.instance.getCurrentGpsPoint();
                   await widget.api.updateTripStatus(
                     booking.id,
                     status: 'completed',
                     confirmCompletion: true,
                     cashCollected: cashCollected,
                     waitingMinutes: waitingMin,
+                    gpsLat: gps?.lat,
+                    gpsLng: gps?.lng,
                   );
                   if (ctx.mounted) Navigator.of(ctx).pop();
                   await _refreshAll();
-                  _snack('Trip completed! Earnings credited.');
+                  _snack('Trip completed! Drop-off GPS automatically pinned for security.');
                 } catch (e) {
                   _snack(e.toString(), isError: true);
                 }
@@ -1728,22 +1805,94 @@ class _RiderPortalScreenState extends State<RiderPortalScreen> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        FilledButton.tonalIcon(
-                          onPressed: _isLockedPendingApproval
-                              ? null
-                              : _broadcastGpsStep,
-                          icon: Icon(
-                            _isLockedPendingApproval
-                                ? Icons.lock_rounded
-                                : Icons.gps_fixed_rounded,
-                            size: 16,
+                        if (_isLockedPendingApproval)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lock_rounded,
+                                  size: 14,
+                                  color: Colors.white70,
+                                ),
+                                SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    'GPS Locked',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else if (_gpsPermissionDenied)
+                          FilledButton.tonalIcon(
+                            onPressed: _startAutoLiveGps,
+                            icon: const Icon(
+                              Icons.location_off_rounded,
+                              size: 16,
+                            ),
+                            label: const Text('Enable Live GPS'),
+                          )
+                        else
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: BrandColors.emerald.withValues(
+                                alpha: 0.22,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: BrandColors.emerald.withValues(
+                                  alpha: 0.65,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.gps_fixed_rounded,
+                                  size: 14,
+                                  color: BrandColors.emerald,
+                                ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    (rider?.currentLocation.speedKmh ?? 0) > 0.5
+                                        ? 'LIVE GPS · ${(rider!.currentLocation.speedKmh).round()} km/h'
+                                        : (_gpsAutoActive
+                                              ? 'LIVE GPS · AUTO'
+                                              : 'GPS SYNCING...'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          label: Text(
-                            _isLockedPendingApproval
-                                ? 'GPS Locked'
-                                : 'Ping GPS',
-                          ),
-                        ),
                       ],
                     ),
                   ],

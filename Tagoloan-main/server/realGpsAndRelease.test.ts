@@ -131,13 +131,13 @@ test('App Version & Admin Force Update API updates release config cleanly', asyn
   try {
     const ver = await api(srv.baseUrl, '/api/app-version');
     assert.equal(ver.status, 200);
-    assert.equal(ver.data.latestVersion, '1.0.6');
-    assert.equal(ver.data.buildNumber, 7);
+    assert.equal(ver.data.latestVersion, '1.0.7');
+    assert.equal(ver.data.buildNumber, 8);
     assert.equal(ver.data.forceUpdate, true);
 
     const bootstrap = await api(srv.baseUrl, '/api/config/bootstrap');
     assert.equal(bootstrap.status, 200);
-    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.6');
+    assert.equal(bootstrap.data.appRelease.latestVersion, '1.0.7');
 
     // Bootstrap admin and publish v1.1.0 build 2
     const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
@@ -712,6 +712,135 @@ test('1-Tap PayMongo GCash Checkout (Mobile-Game Style): insufficient funds fail
     setPayMongoClientForTests(null);
     if (prevWebhookSecret === undefined) delete process.env.PAYMONGO_WEBHOOK_SECRET;
     else process.env.PAYMONGO_WEBHOOK_SECRET = prevWebhookSecret;
+    srv.cleanup();
+  }
+});
+
+test('Automatic Security GPS Pinning: auto-pins Rider Last Dispatch & Last Passenger Drop-Off on Admin Live Fleet without manual rider ping', async () => {
+  const srv = await startTestServer();
+  try {
+    const adminReg = await api(srv.baseUrl, '/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Sec Admin',
+        email: 'secadmin@tagoloan.ph',
+        password: 'AdminPassword123!',
+      }),
+    });
+    assert.equal(adminReg.status, 201);
+    const adminToken = adminReg.data.token;
+
+    const riderLogin = await api(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: 'carlos@rider.app', password: 'Rider123!' }),
+    });
+    assert.equal(riderLogin.status, 200);
+    const riderToken = riderLogin.data.token;
+    const riderId = riderLogin.data.user.id;
+
+    // 1. Rider moving WITHOUT a passenger -> Admin live fleet reflects real GPS immediately
+    const idleMove = await api(srv.baseUrl, '/api/rider/location', {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ lat: 8.5361, lng: 124.7542 }),
+    });
+    assert.equal(idleMove.status, 200);
+    const fleetIdle = await api(srv.baseUrl, '/api/admin/live-fleet', { token: adminToken });
+    assert.equal(fleetIdle.status, 200);
+    const idleRider = fleetIdle.data.riders.find((r: { riderId: string }) => r.riderId === riderId);
+    assert.equal(idleRider.currentLocation.lat, 8.5361);
+    assert.equal(idleRider.inTransaction, false);
+
+    // 2. Passenger books a ride -> Rider accepts with live GPS -> System AUTO-PINS Last Dispatch!
+    const pasLogin = await api(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: 'muhammad@rider.app', password: 'Passenger123!' }),
+    });
+    const pasToken = pasLogin.data.token;
+    const cat = srv.store.getState().rideCategories[0];
+    const bookRes = await api(srv.baseUrl, '/api/bookings', {
+      method: 'POST',
+      token: pasToken,
+      body: JSON.stringify({
+        categoryId: cat.id,
+        pickup: METRO_LOCATIONS[0],
+        destination: METRO_LOCATIONS[2],
+        paymentMethod: 'cash',
+      }),
+    });
+    assert.equal(bookRes.status, 201);
+    const bookingId = bookRes.data.booking?.id ?? bookRes.data.id;
+    assert.ok(bookingId);
+
+    // Ensure rider is online
+    await api(srv.baseUrl, '/api/rider/availability', {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ isOnline: true, rulesAccepted: true, overrideCooldown: true }),
+    });
+
+    const acc = await api(srv.baseUrl, `/api/rider/bookings/${bookingId}/accept`, {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ gpsLat: 8.5375, gpsLng: 124.7555 }),
+    });
+    assert.equal(acc.status, 200);
+    assert.equal(acc.data.dispatchPin.lat, 8.5375);
+
+    // 3. Rider moves WITH passenger -> Admin activeTransactions reflects real live GPS + trail!
+    await api(srv.baseUrl, `/api/rider/bookings/${bookingId}/status`, {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ status: 'arriving' }),
+    });
+    await api(srv.baseUrl, `/api/rider/bookings/${bookingId}/status`, {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ status: 'arrived' }),
+    });
+    await api(srv.baseUrl, `/api/rider/bookings/${bookingId}/status`, {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ status: 'started', gpsLat: 8.5391, gpsLng: 124.7561 }),
+    });
+    await api(srv.baseUrl, '/api/rider/location', {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({ lat: 8.5442, lng: 124.7611 }),
+    });
+
+    const fleetActive = await api(srv.baseUrl, '/api/admin/live-fleet', { token: adminToken });
+    const tx = fleetActive.data.activeTransactions.find(
+      (t: { bookingId: string }) => t.bookingId === bookingId,
+    );
+    assert.ok(tx);
+    assert.equal(tx.currentLat, 8.5442);
+    assert.equal(tx.currentLng, 124.7611);
+
+    // 4. Rider drops off passenger (completed) -> System AUTO-PINS Last Drop-Off for security!
+    const done = await api(srv.baseUrl, `/api/rider/bookings/${bookingId}/status`, {
+      method: 'POST',
+      token: riderToken,
+      body: JSON.stringify({
+        status: 'completed',
+        confirmCompletion: true,
+        cashCollected: true,
+        gpsLat: 8.5508,
+        gpsLng: 124.7662,
+      }),
+    });
+    assert.equal(done.status, 200);
+    assert.equal(done.data.dropoffPin.lat, 8.5508);
+
+    const fleetAfter = await api(srv.baseUrl, '/api/admin/live-fleet', { token: adminToken });
+    const riderAfter = fleetAfter.data.riders.find(
+      (r: { riderId: string }) => r.riderId === riderId,
+    );
+    assert.equal(riderAfter.lastDispatchPin.lat, 8.5391);
+    assert.equal(riderAfter.lastDropoffPin.lat, 8.5508);
+    assert.equal(riderAfter.lastDropoffPin.lng, 124.7662);
+    assert.equal(riderAfter.lastDropoffPin.bookingId, bookingId);
+  } finally {
     srv.cleanup();
   }
 });

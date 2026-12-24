@@ -93,9 +93,10 @@ Future<void> tagoloanBackgroundOnStart(ServiceInstance service) async {
     service.stopSelf();
   });
 
-  // Immediate first sync + every 15 seconds thereafter while running in background
+  // Immediate first sync + every 6 seconds thereafter while running in background
+  // so moving riders stay smoothly live on the Admin map under the 12s stationary window.
   await _runBackgroundSyncCycle(service, notifications: notifications);
-  timer = Timer.periodic(const Duration(seconds: 15), (_) async {
+  timer = Timer.periodic(const Duration(seconds: 6), (_) async {
     await _runBackgroundSyncCycle(service, notifications: notifications);
   });
 }
@@ -482,6 +483,36 @@ class MobileDeviceService {
     }
   }
 
+  GeoPoint? _cachedGpsPoint;
+  GeoPoint? get cachedGpsPoint => _cachedGpsPoint;
+
+  /// Opens a continuous real-time GPS stream (`distanceFilter: 3m`) for riders
+  /// so the Admin & Passenger live maps move automatically without manual pings.
+  Future<Stream<Position>?> watchLiveGpsStream() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return null;
+
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return null;
+      }
+
+      return Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 3,
+        ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Captures the device's live GPS position and wraps it as a Tagoloan `GeoPoint`.
   Future<GeoPoint?> getCurrentGpsPoint() async {
     try {
@@ -507,7 +538,7 @@ class MobileDeviceService {
         pos.latitude,
         pos.longitude,
       );
-      return GeoPoint(
+      final pt = GeoPoint(
         name: 'My Current GPS Location',
         district: 'Live GPS, Tagoloan',
         address:
@@ -517,6 +548,8 @@ class MobileDeviceService {
         mapX: projected.x,
         mapY: projected.y,
       );
+      _cachedGpsPoint = pt;
+      return pt;
     } catch (_) {
       return null;
     }

@@ -915,8 +915,19 @@ class ApiClient {
     return RiderRequestsResponse.fromJson(data);
   }
 
-  Future<EnrichedBooking> acceptBooking(String id) async {
-    final data = await _requestJson('POST', '/api/rider/bookings/$id/accept');
+  Future<EnrichedBooking> acceptBooking(
+    String id, {
+    double? gpsLat,
+    double? gpsLng,
+  }) async {
+    final data = await _requestJson(
+      'POST',
+      '/api/rider/bookings/$id/accept',
+      body: {
+        if (gpsLat != null) 'gpsLat': gpsLat,
+        if (gpsLng != null) 'gpsLng': gpsLng,
+      },
+    );
     return EnrichedBooking.fromJson(data);
   }
 
@@ -930,6 +941,8 @@ class ApiClient {
     bool? confirmCompletion,
     bool? cashCollected,
     int? waitingMinutes,
+    double? gpsLat,
+    double? gpsLng,
   }) async {
     final data = await _requestJson(
       'POST',
@@ -939,6 +952,8 @@ class ApiClient {
         if (confirmCompletion != null) 'confirmCompletion': confirmCompletion,
         if (cashCollected != null) 'cashCollected': cashCollected,
         if (waitingMinutes != null) 'waitingMinutes': waitingMinutes,
+        if (gpsLat != null) 'gpsLat': gpsLat,
+        if (gpsLng != null) 'gpsLng': gpsLng,
       },
     );
     return EnrichedBooking.fromJson(data);

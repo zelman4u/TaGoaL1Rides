@@ -345,6 +345,45 @@ class RiderLocation {
 }
 
 @immutable
+class SecurityLocationPin {
+  const SecurityLocationPin({
+    required this.lat,
+    required this.lng,
+    required this.mapX,
+    required this.mapY,
+    required this.pinnedAt,
+    this.bookingId,
+    this.passengerId,
+    this.passengerName,
+    this.address,
+  });
+
+  final double lat;
+  final double lng;
+  final double mapX;
+  final double mapY;
+  final String? bookingId;
+  final String? passengerId;
+  final String? passengerName;
+  final String? address;
+  final String pinnedAt;
+
+  factory SecurityLocationPin.fromJson(Map<String, dynamic> json) {
+    return SecurityLocationPin(
+      lat: _toDouble(json['lat']),
+      lng: _toDouble(json['lng']),
+      mapX: _toDouble(json['mapX']),
+      mapY: _toDouble(json['mapY']),
+      bookingId: json['bookingId']?.toString(),
+      passengerId: json['passengerId']?.toString(),
+      passengerName: json['passengerName']?.toString(),
+      address: json['address']?.toString(),
+      pinnedAt: _toString(json['pinnedAt']),
+    );
+  }
+}
+
+@immutable
 class LiveFleetRider {
   const LiveFleetRider({
     required this.riderId,
@@ -357,6 +396,10 @@ class LiveFleetRider {
     required this.inTransaction,
     required this.currentLocation,
     this.activeBookingId,
+    this.locationSource,
+    this.locationStale = false,
+    this.lastDispatchPin,
+    this.lastDropoffPin,
   });
 
   final String riderId;
@@ -369,6 +412,10 @@ class LiveFleetRider {
   final String? activeBookingId;
   final bool inTransaction;
   final RiderLocation currentLocation;
+  final String? locationSource;
+  final bool locationStale;
+  final SecurityLocationPin? lastDispatchPin;
+  final SecurityLocationPin? lastDropoffPin;
 
   factory LiveFleetRider.fromJson(Map<String, dynamic> json) {
     return LiveFleetRider(
@@ -384,6 +431,18 @@ class LiveFleetRider {
       currentLocation: RiderLocation.fromJson(
         (json['currentLocation'] as Map<String, dynamic>?) ?? const {},
       ),
+      locationSource: json['locationSource']?.toString(),
+      locationStale: _toBool(json['locationStale']),
+      lastDispatchPin: json['lastDispatchPin'] is Map<String, dynamic>
+          ? SecurityLocationPin.fromJson(
+              json['lastDispatchPin'] as Map<String, dynamic>,
+            )
+          : null,
+      lastDropoffPin: json['lastDropoffPin'] is Map<String, dynamic>
+          ? SecurityLocationPin.fromJson(
+              json['lastDropoffPin'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 }

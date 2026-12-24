@@ -138,13 +138,13 @@ export interface DatabaseState {
 
 export function createDefaultAppRelease(now: string): AppReleaseConfig {
   return {
-    latestVersion: process.env.APP_LATEST_VERSION || '1.0.6',
-    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.6',
-    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 7) || 7),
-    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 7) || 7),
+    latestVersion: process.env.APP_LATEST_VERSION || '1.0.7',
+    minSupportedVersion: process.env.APP_MIN_SUPPORTED_VERSION || '1.0.7',
+    buildNumber: Math.max(1, Number(process.env.APP_BUILD_NUMBER ?? 8) || 8),
+    minBuildNumber: Math.max(1, Number(process.env.APP_MIN_BUILD_NUMBER ?? 8) || 8),
     forceUpdate: process.env.APP_FORCE_UPDATE !== 'false',
     releaseNotes:
-      'v1.0.6: Native ₱ Peso glyph rendering across every screen, button, label, and numeric readout on all Android phones.',
+      'v1.0.7: Continuous automatic real-time Rider GPS streaming (no manual ping needed) and automatic Security Dispatch & Passenger Drop-Off GPS pinning on Admin Live Map.',
     apkFileName: 'TagoloanRides-latest.apk',
     apkDownloadUrl: '/downloads/TagoloanRides-latest.apk',
     updatedBy: 'system',
@@ -2438,6 +2438,8 @@ export class RiderStore {
         reportedLandmark: r.reportedLandmark ?? '',
         assignedTerminalId: r.assignedTerminalId ?? null,
         officialLogoApproved: Boolean(r.officialLogoApproved && r.verificationStatus === 'approved'),
+        lastDispatchPin: r.lastDispatchPin ?? null,
+        lastDropoffPin: r.lastDropoffPin ?? null,
       };
     });
 

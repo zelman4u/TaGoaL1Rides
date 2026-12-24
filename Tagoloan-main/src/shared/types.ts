@@ -128,6 +128,18 @@ export interface RiderVerificationHistoryEntry {
 
 export type LocationSource = 'gps' | 'manual' | 'stale' | 'demo';
 
+export interface SecurityLocationPin {
+  lat: number;
+  lng: number;
+  mapX: number;
+  mapY: number;
+  bookingId?: string | null;
+  passengerId?: string | null;
+  passengerName?: string;
+  address?: string;
+  pinnedAt: string;
+}
+
 export interface RiderProfile {
   userId: string;
   verificationStatus: RiderVerificationStatus;
@@ -142,6 +154,8 @@ export interface RiderProfile {
     speedKmh?: number;
     updatedAt: string;
   };
+  lastDispatchPin?: SecurityLocationPin | null;
+  lastDropoffPin?: SecurityLocationPin | null;
   assignedTerminalId?: string | null;
   reportedBarangay?: string;
   reportedLandmark?: string;
@@ -254,6 +268,8 @@ export interface Booking {
   liveProgress?: number;
   liveHeadingDeg?: number;
   liveSpeedKmh?: number;
+  dispatchPin?: SecurityLocationPin | null;
+  dropoffPin?: SecurityLocationPin | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -303,6 +319,8 @@ export interface LiveFleetSnapshot {
     reportedLandmark?: string;
     assignedTerminalId?: string | null;
     officialLogoApproved?: boolean;
+    lastDispatchPin?: SecurityLocationPin | null;
+    lastDropoffPin?: SecurityLocationPin | null;
   }>;
   activeTransactions: LiveTransactionSnapshot[];
 }

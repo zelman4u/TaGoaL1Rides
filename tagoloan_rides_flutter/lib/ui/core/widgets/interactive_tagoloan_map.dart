@@ -26,6 +26,8 @@ class MapMarkerRider {
     this.locationSource,
     this.locationStale = false,
     this.reportedBarangay,
+    this.lastDispatchPin,
+    this.lastDropoffPin,
   });
 
   final String id;
@@ -44,6 +46,8 @@ class MapMarkerRider {
   final String? locationSource; // 'gps' | 'manual' | 'stale' | 'demo'
   final bool locationStale;
   final String? reportedBarangay;
+  final SecurityLocationPin? lastDispatchPin;
+  final SecurityLocationPin? lastDropoffPin;
 }
 
 enum _MapLayerMode { googleRoad, googleSatellite, vector }
@@ -117,6 +121,7 @@ class _InteractiveTagoloanMapState extends State<InteractiveTagoloanMap>
   bool _showPublicTerminals = true;
   bool _showServiceAreas = true;
   bool _showRidersLayer = true;
+  bool _showSecurityPins = true;
 
   @override
   void initState() {
@@ -519,6 +524,15 @@ class _InteractiveTagoloanMapState extends State<InteractiveTagoloanMap>
                             BrandColors.primary,
                             () => setState(
                               () => _showRidersLayer = !_showRidersLayer,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _layerChip(
+                            'Security Pins',
+                            _showSecurityPins,
+                            BrandColors.violet,
+                            () => setState(
+                              () => _showSecurityPins = !_showSecurityPins,
                             ),
                           ),
                         ],
@@ -984,6 +998,98 @@ class _InteractiveTagoloanMapState extends State<InteractiveTagoloanMap>
           ),
         ),
       );
+    }
+
+    // 3b. Automatic Security Audit Pins (Last Dispatch & Last Passenger Drop-Off per Rider)
+    if (_showSecurityPins) {
+      for (final r in widget.riders) {
+        final riderShort = r.label.split(' ').first;
+        final disp = r.lastDispatchPin;
+        if (disp != null && disp.lat != 0 && disp.lng != 0) {
+          markers.add(
+            Marker(
+              point: LatLng(disp.lat, disp.lng),
+              width: 140,
+              height: 46,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: BrandColors.violet.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white, width: 1.2),
+                    ),
+                    child: Text(
+                      'Dispatch · $riderShort',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 8.6,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.shield_rounded,
+                    size: 16,
+                    color: BrandColors.violet,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        final drop = r.lastDropoffPin;
+        if (drop != null && drop.lat != 0 && drop.lng != 0) {
+          markers.add(
+            Marker(
+              point: LatLng(drop.lat, drop.lng),
+              width: 156,
+              height: 48,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: BrandColors.emerald.withValues(alpha: 0.95),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white, width: 1.2),
+                    ),
+                    child: Text(
+                      drop.passengerName != null &&
+                              drop.passengerName!.isNotEmpty
+                          ? 'Drop-off · $riderShort → ${drop.passengerName!.split(' ').first}'
+                          : 'Last Drop-off · $riderShort',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.where_to_vote_rounded,
+                    size: 17,
+                    color: BrandColors.emerald,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      }
     }
 
     // 4. Online & Idle Riders (rendered as directional 3D mini vehicles, excluding those already drawn in activeTransactions)

@@ -1140,6 +1140,10 @@ class _AdminPortalScreenState extends State<AdminPortalScreen> {
                         isOnline: r.isOnline,
                         inTransaction: r.inTransaction,
                         vehicleSlug: r.vehicleSlug,
+                        locationSource: r.locationSource,
+                        locationStale: r.locationStale,
+                        lastDispatchPin: r.lastDispatchPin,
+                        lastDropoffPin: r.lastDropoffPin,
                       ),
                     )
                     .toList()
